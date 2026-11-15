@@ -15,13 +15,19 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA library TO app_write, admin;
 REVOKE DELETE ON loan FROM app_write; -- exemple REVOKE
 
 -- Row-Level Security sur loan : un membre ne voit que ses propres loans
--- (demo : on utilise current_setting('app.member_id'))
+-- Si la variable app.member_id est absente ou vide, NULLIF retourne NULL -> 0 ligne retournee (etancheite stricte)
 ALTER TABLE loan ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS loan_member_policy ON loan;
 CREATE POLICY loan_member_policy ON loan FOR SELECT TO app_read
-USING (member_id = NULLIF(current_setting('app.member_id', true), '')::INT
-       OR current_setting('app.member_id', true) = '');
--- Pour admin / app_write on garde acces complet via BYPASSRLS en demo :
+USING (member_id = NULLIF(current_setting('app.member_id', true), '')::INT);
+
+-- Politique permissive pour app_write sur loan (gestion par les bibliothecaires/services)
+DROP POLICY IF EXISTS loan_write_all ON loan;
+CREATE POLICY loan_write_all ON loan FOR ALL TO app_write
+USING (true) WITH CHECK (true);
+
+-- FORCE ROW LEVEL SECURITY applique les regles meme pour le proprietaire de la table
 ALTER TABLE loan FORCE ROW LEVEL SECURITY;
--- En pratique : GRANT BYPASSRLS a admin
--- ALTER ROLE admin BYPASSRLS;
+
+-- Attribution du privilege BYPASSRLS au role admin pour l'administration et les audits
+ALTER ROLE admin BYPASSRLS;

@@ -4,6 +4,8 @@
 // Derive de PostgreSQL : meme ISBN, meme titre
 db = db.getSiblingDB('library');
 db.catalog.drop();
+
+// 1. Documents initiaux alignes sur le seed PostgreSQL
 db.catalog.insertMany([
   {
     isbn: "9781234567890", title: "Nedjma",
@@ -27,13 +29,58 @@ db.catalog.insertMany([
     stats: {total_loans: 342, avg_rating: 4.8}
   }
 ]);
-// Generer ~20k docs pour volume (boucle en shell)
-for (let i=0;i<20000;i++){
-  db.catalog.insertOne({
-    isbn: "9789"+String(100000+i), title: "Generated Book "+i,
-    authors: [{name:"Author "+(i%500), country:"Algeria"}],
-    categories: ["Novel"], tags: ["novel","generated"],
-    copies: [{barcode:"GEN-"+i, branch:"Central Library", available: i%2==0}],
-    reviews: [], stats: {total_loans: Math.floor(Math.random()*500), avg_rating: 3+Math.random()*2}
-  });
+
+// 2. Insertion en volume par lots de 1 000 (20 000 documents au total)
+const branches = ["Central Library", "El Khroub Branch", "Ain Smara Branch"];
+const categoriesList = [
+  ["Novel", "Literature"],
+  ["Computer Science", "Databases"],
+  ["Science", "Physics"],
+  ["History", "Heritage"],
+  ["Children", "Education"]
+];
+const tagsList = [
+  ["novel", "fiction", "bestseller"],
+  ["database", "sql", "systems"],
+  ["science", "physics", "research"],
+  ["history", "algeria", "ancient"],
+  ["children", "illustrated", "stories"]
+];
+const reviewPool = [
+  {member: "Rania", rating: 5, text: "Excellente lecture, tres bien documente."},
+  {member: "Amine", rating: 4, text: "Ouvrage complet et clair."},
+  {member: "Yasmine", rating: 5, text: "Un classique indispensable pour notre bibliotheque."},
+  {member: "Karim", rating: 3, text: "Interessant mais dense par moments."}
+];
+
+const batchSize = 1000;
+const totalDocs = 20000;
+
+for (let batch = 0; batch < totalDocs / batchSize; batch++) {
+  const docs = [];
+  for (let i = 0; i < batchSize; i++) {
+    const id = batch * batchSize + i;
+    const catIdx = id % categoriesList.length;
+    const branchPrimary = branches[id % branches.length];
+    const branchSecondary = branches[(id + 1) % branches.length];
+    const hasReview = (id % 3 === 0); // ~33% de livres avec avis
+
+    docs.push({
+      isbn: "9789" + String(100000 + id),
+      title: "Synthetic Book " + id,
+      authors: [{name: "Author " + (id % 500), country: (id % 2 === 0 ? "Algeria" : "France")}],
+      categories: categoriesList[catIdx],
+      tags: tagsList[catIdx],
+      copies: [
+        {barcode: "GEN-" + id + "-A", branch: branchPrimary, available: (id % 2 === 0)},
+        {barcode: "GEN-" + id + "-B", branch: branchSecondary, available: true}
+      ],
+      reviews: hasReview ? [reviewPool[id % reviewPool.length]] : [],
+      stats: {
+        total_loans: (id * 7) % 500,
+        avg_rating: hasReview ? (3.5 + ((id % 15) * 0.1)) : (3.0 + ((id % 20) * 0.1))
+      }
+    });
+  }
+  db.catalog.insertMany(docs);
 }

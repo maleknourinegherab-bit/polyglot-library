@@ -60,14 +60,16 @@ CREATE TABLE member (
   status        TEXT NOT NULL DEFAULT 'active'
     CHECK (status IN ('active','suspended','closed')),
   joined_on     DATE NOT NULL DEFAULT CURRENT_DATE,
-  branch_id     INT NOT NULL REFERENCES branch(branch_id)
+  branch_id     INT NOT NULL REFERENCES branch(branch_id),
+  PRIMARY KEY (person_id)
 ) INHERITS (person);
 
 CREATE TABLE staff (
   role        TEXT NOT NULL CHECK (role IN ('librarian','manager','assistant')),
   branch_id   INT NOT NULL REFERENCES branch(branch_id),
   hired_on    DATE NOT NULL DEFAULT CURRENT_DATE,
-  salary      NUMERIC(10,2) CHECK (salary > 0)
+  salary      NUMERIC(10,2) CHECK (salary > 0),
+  PRIMARY KEY (person_id)
 ) INHERITS (person);
 
 CREATE TABLE book (
@@ -101,7 +103,7 @@ CREATE TABLE copy (
 
 CREATE TABLE loan (
   loan_id     SERIAL PRIMARY KEY,
-  member_id   INT NOT NULL, -- ref vers member.person_id
+  member_id   INT NOT NULL REFERENCES member(person_id),
   copy_id     INT NOT NULL REFERENCES copy(copy_id),
   branch_id   INT NOT NULL REFERENCES branch(branch_id),
   borrowed_on DATE NOT NULL DEFAULT CURRENT_DATE,
@@ -112,10 +114,13 @@ CREATE TABLE loan (
   CHECK (returned_on IS NULL OR returned_on >= borrowed_on),
   CHECK (member_id > 0)
 );
--- Note : member herite de person, donc person_id est partage.
--- Pour FK stricte on garde member_id comme INT + contrainte logique dans la procedure.
 
-CREATE INDEX idx_loan_member ON loan(member_id);
+-- Invariant de concurrence au niveau base de donnees :
+-- Une copie ne peut avoir qu'un seul emprunt actif (non retourne) a la fois.
+CREATE UNIQUE INDEX uq_active_copy_loan ON loan(copy_id) WHERE returned_on IS NULL;
+
+-- Note : idx_loan_member est supprime d'ici pour permettre a 05_performance.sql
+-- de mesurer legitimement un Seq Scan avant l'indexation B-tree.
 CREATE INDEX idx_loan_copy ON loan(copy_id);
 CREATE INDEX idx_copy_book ON copy(book_id);
 CREATE INDEX idx_book_category ON book(category_id);

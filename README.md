@@ -27,54 +27,79 @@ polyglot-library/
 ## 🚀 Comment lancer (5 min)
 
 ```bash
-# 1. Lancer les bases
+# 1. Lancer les conteneurs (reinitialisation propre)
+docker compose down -v
 docker compose up -d
 
-# 2. Copier les fichiers SQL dans le container
+# 2. Copier les scripts SQL dans le conteneur PostgreSQL
 docker cp sql/01_schema.sql polyglot_postgres:/tmp/01_schema.sql
 docker cp sql/02_plpgsql.sql polyglot_postgres:/tmp/02_plpgsql.sql
 docker cp sql/03_security.sql polyglot_postgres:/tmp/03_security.sql
 docker cp sql/04_seed.sql polyglot_postgres:/tmp/04_seed.sql
 docker cp sql/05_performance.sql polyglot_postgres:/tmp/05_performance.sql
 
-# 3. Entrer dans PostgreSQL
-docker exec -it polyglot_postgres psql -U postgres -d library_db
+# 3. Executer les scripts dans PostgreSQL
+docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/01_schema.sql"
+docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/02_plpgsql.sql"
+docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/03_security.sql"
+docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/04_seed.sql"
 
-# 4. Lancer dans psql
-\i /tmp/01_schema.sql
-\i /tmp/02_plpgsql.sql
-\i /tmp/03_security.sql
-\i /tmp/04_seed.sql
+# Pour executer le benchmark complet Before/After (200 000 prets + 10 000 livres) :
+docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/05_performance.sql"
 ```
 
-### MongoDB
+### MongoDB (Catalogue & Requetes)
 ```bash
+# 1. Copier les scripts dans le conteneur MongoDB
 docker cp mongo/seed.js polyglot_mongo:/tmp/seed.js
-docker exec -it polyglot_mongo mongosh
-load("/tmp/seed.js")
-db.catalog.countDocuments() # -> 20002
+docker cp mongo/queries.js polyglot_mongo:/tmp/queries.js
+
+# 2. Peupler la base MongoDB (20 002 documents par lots de 1 000)
+docker exec -it polyglot_mongo mongosh --file /tmp/seed.js
+
+# 3. Executer les 5 requetes analytiques et textuelles
+docker exec -it polyglot_mongo mongosh --file /tmp/queries.js
 ```
 
-## 🔑 La démo critique - Double emprunt impossible
+## 🔑 Verification 1 : Concurrence & Lost Update Impossible
+
+### Test de la procedure transaction-safe `borrow_book`
+```sql
+-- Emprunt par l'adherent 1 de la copie 1 (branche 1) -> OK
+CALL library.borrow_book(1, 1, 1, 14);
+
+-- Verification de l'indisponibilite immediate
+SELECT copy_id, is_available FROM library.copy WHERE copy_id = 1; -- is_available: false
+
+-- Tentative d'emprunt concurrent par l'adherent 2 sur la meme copie -> Bloque
+CALL library.borrow_book(2, 1, 1, 14);
+-- ERROR: Copy 1 already borrowed (lost-update prevented)
+
+-- Invariant direct en base de donnees (meme sans passer par la procedure)
+-- Impossible d'avoir deux prets actifs simultanes pour la meme copie :
+INSERT INTO library.loan(member_id, copy_id, branch_id, borrowed_on, due_on)
+VALUES (3, 1, 1, CURRENT_DATE, CURRENT_DATE + 14);
+-- ERROR: duplicate key value violates unique constraint "uq_active_copy_loan"
+```
+
+## 🔒 Verification 2 : Securite & Row-Level Security (RLS)
 
 ```sql
-CALL library.borrow_book(1, 1, 1, 14); -- OK
-SELECT copy_id, is_available FROM library.copy WHERE copy_id = 1; -- f
-CALL library.borrow_book(2, 1, 1, 14); -- ERROR: Copy 1 already borrowed (lost-update prevented)
+-- Test sous le role applicatif de lecture restreinte
+SET ROLE app_read;
+
+-- 1. Isolation par adherent : l'adherent 1 ne voit que ses propres emprunts
+SET app.member_id = '1';
+SELECT loan_id, member_id, copy_id FROM library.loan;
+-- Resultat : Uniquement les prets associes a member_id = 1
+
+-- 2. Verification de l'etancheite : aucune variable positionnee -> 0 ligne (aucun leak)
+SET app.member_id = '';
+SELECT count(*) FROM library.loan; -- Retourne 0
+
+-- Reinitialisation de session
+RESET ROLE;
 ```
-
-**Anomalie évitée :** Lost Update / Double booking.
-**Solution :** `SELECT ... FOR UPDATE` sur `copy` + trigger.
-
-## ⚡ Performance - Résultats réels
-- Volume : 200 000 loans générés avec `generate_series`
-- Requête `loan WHERE member_id = 2` : **0.031 ms** avec index B-tree
-- Index : B-tree sur `loan(member_id)`, index partiel overdue, GIN sur `book.tags` + `book.metadata`
-- MongoDB : 20 002 documents catalogue
-
-## 🔒 Sécurité
-- Rôles : `app_read`, `app_write`, `admin` + `GRANT` / `REVOKE`
-- Row-Level Security sur `loan` : un membre ne voit que ses propres emprunts
 
 ## 👥 Équipe
 Projet réalisé dans le cadre du cours Polyglot Persistence / Databases.
