@@ -1,15 +1,14 @@
-
 -- ============================================================
 -- Polyglot Persistence Capstone - Library Network
 -- Component A : PostgreSQL Object-Relational Core
--- Domaine : Library Network (branches, members, books, loans)
+-- Domain: Public Library Network (branches, members, books, loans)
 -- ============================================================
 
 DROP SCHEMA IF EXISTS library CASCADE;
 CREATE SCHEMA library;
 SET search_path TO library;
 
--- ---------- Composite type ----------
+-- ---------- Composite Types ----------
 CREATE TYPE address_t AS (
   street TEXT,
   city   TEXT,
@@ -21,7 +20,7 @@ CREATE TYPE contact_t AS (
   phone TEXT
 );
 
--- ---------- Tables (3NF, >=6) ----------
+-- ---------- 3NF Relational Tables (>= 6) ----------
 
 CREATE TABLE branch (
   branch_id   SERIAL PRIMARY KEY,
@@ -45,7 +44,7 @@ CREATE TABLE author (
   country    TEXT
 );
 
--- Table de base pour heritage : person
+-- Base table for inheritance hierarchy: person
 CREATE TABLE person (
   person_id  SERIAL PRIMARY KEY,
   full_name  TEXT NOT NULL,
@@ -54,8 +53,8 @@ CREATE TABLE person (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Child table 1: member (inherits person)
 CREATE TABLE member (
-  -- heritage : member herite de person
   membership_no TEXT NOT NULL UNIQUE,
   status        TEXT NOT NULL DEFAULT 'active'
     CHECK (status IN ('active','suspended','closed')),
@@ -64,6 +63,7 @@ CREATE TABLE member (
   PRIMARY KEY (person_id)
 ) INHERITS (person);
 
+-- Child table 2: staff (inherits person)
 CREATE TABLE staff (
   role        TEXT NOT NULL CHECK (role IN ('librarian','manager','assistant')),
   branch_id   INT NOT NULL REFERENCES branch(branch_id),
@@ -73,17 +73,17 @@ CREATE TABLE staff (
 ) INHERITS (person);
 
 CREATE TABLE book (
-  book_id       SERIAL PRIMARY KEY,
-  isbn          TEXT NOT NULL UNIQUE,
-  title         TEXT NOT NULL,
-  category_id   INT NOT NULL REFERENCES category(category_id),
+  book_id        SERIAL PRIMARY KEY,
+  isbn           TEXT NOT NULL UNIQUE,
+  title          TEXT NOT NULL,
+  category_id    INT NOT NULL REFERENCES category(category_id),
   published_year INT CHECK (published_year BETWEEN 1500 AND 2026),
-  tags          TEXT[] NOT NULL DEFAULT '{}', -- array / collection
-  metadata      JSONB NOT NULL DEFAULT '{}'::jsonb, -- pour GIN
+  tags           TEXT[] NOT NULL DEFAULT '{}',        -- array collection type
+  metadata       JSONB NOT NULL DEFAULT '{}'::jsonb, -- semi-structured JSONB for GIN index
   CHECK (char_length(isbn) IN (10,13))
 );
 
--- Table de liaison N-N book <-> author
+-- N-N Junction table between book and author
 CREATE TABLE book_author (
   book_id   INT NOT NULL REFERENCES book(book_id) ON DELETE CASCADE,
   author_id INT NOT NULL REFERENCES author(author_id) ON DELETE CASCADE,
@@ -91,11 +91,11 @@ CREATE TABLE book_author (
 );
 
 CREATE TABLE copy (
-  copy_id    SERIAL PRIMARY KEY,
-  book_id    INT NOT NULL REFERENCES book(book_id),
-  branch_id  INT NOT NULL REFERENCES branch(branch_id),
-  barcode    TEXT NOT NULL UNIQUE,
-  condition  TEXT NOT NULL DEFAULT 'good'
+  copy_id      SERIAL PRIMARY KEY,
+  book_id      INT NOT NULL REFERENCES book(book_id),
+  branch_id    INT NOT NULL REFERENCES branch(branch_id),
+  barcode      TEXT NOT NULL UNIQUE,
+  condition    TEXT NOT NULL DEFAULT 'good'
     CHECK (condition IN ('new','good','worn','damaged')),
   is_available BOOLEAN NOT NULL DEFAULT TRUE,
   UNIQUE (book_id, barcode)
@@ -115,12 +115,12 @@ CREATE TABLE loan (
   CHECK (member_id > 0)
 );
 
--- Invariant de concurrence au niveau base de donnees :
--- Une copie ne peut avoir qu'un seul emprunt actif (non retourne) a la fois.
+-- Database-level concurrency invariant:
+-- A single physical copy can only have ONE active (unreturned) loan at any time.
 CREATE UNIQUE INDEX uq_active_copy_loan ON loan(copy_id) WHERE returned_on IS NULL;
 
--- Note : idx_loan_member est supprime d'ici pour permettre a 05_performance.sql
--- de mesurer legitimement un Seq Scan avant l'indexation B-tree.
+-- Note: idx_loan_member is intentionally omitted here so that 05_performance.sql
+-- can legitimately benchmark an un-indexed Sequential Scan before B-tree indexing.
 CREATE INDEX idx_loan_copy ON loan(copy_id);
 CREATE INDEX idx_copy_book ON copy(book_id);
 CREATE INDEX idx_book_category ON book(category_id);

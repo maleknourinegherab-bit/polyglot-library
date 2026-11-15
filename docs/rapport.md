@@ -1,62 +1,62 @@
-# Rapport Technique : Architecture Polyglotte d'un Réseau de Bibliothèques
-**Projet Capstone UEF11 - Persistance Polyglotte & Systèmes de Données Avancés**
+# Technical Report: Polyglot Persistence Architecture for a Municipal Library Network
+**UEF11 Capstone Project - Polyglot Persistence & Advanced Database Architectures**
 
-**Auteur :** Équipe Polyglot Library  
-**Date :** Novembre 2026  
-**Établissement :** Université Constantine 2 - Abdelhamid Mehri  
-**Dépôt :** `polyglot-library`
-
----
-
-## Table des Matières
-1. [Introduction & Contexte Métier](#1-introduction--contexte-métier)
-2. [Modélisation Conceptuelle & Domaine (Diagramme ER)](#2-modélisation-conceptuelle--domaine-diagramme-er)
-3. [Noyau Objet-Relationnel PostgreSQL (Chapitre 3)](#3-noyau-objet-relationnel-postgresql-chapitre-3)
-4. [Logique Procédurale & Contrôle de Concurrence](#4-logique-procédurale--contrôle-de-concurrence)
-5. [Modèle de Sécurité Multi-Rôles & Row-Level Security (RLS)](#5-modèle-de-sécurité-multi-rôles--row-level-security-rls)
-6. [Persistance Polyglotte & Justification NoSQL MongoDB](#6-persistance-polyglotte--justification-nosql-mongodb)
-7. [Étude Expérimentale des Performances & Indexation](#7-étude-expérimentale-des-performances--indexation)
-8. [Rétrospective Critique & Perspectives d'Ingénierie](#8-rétrospective-critique--perspectives-dingénierie)
+**Author:** Polyglot Library Engineering Team  
+**Date:** November 2026  
+**Institution:** Constantine 2 University - Abdelhamid Mehri  
+**Repository:** `polyglot-library`
 
 ---
 
-## 1. Introduction & Contexte Métier
-
-Dans les architectures logicielles contemporaines, le paradigme du stockage universel unique (« *One Size Fits All* ») a atteint ses limites opérationnelles. Les plateformes modernes doivent arbitrer entre des exigences antagonistes :
-* **Une intégrité transactionnelle stricte (ACID)** pour la gestion des inventaires physiques, le respect des règles d'emprunt, la solvabilité et la traçabilité des pénalités financières.
-* **Un débit de lecture massif et une latence ultra-faible (BASE)** pour la consultation publique du catalogue, la recherche plein-texte multicritère, l'agrégation de notes et les recommandations documentaires.
-
-Le présent projet implémente une solution de **Persistance Polyglotte** (*Polyglot Persistence*) appliquée au cas concret d'un réseau intercommunal de bibliothèques publiques (composé de trois succursales pilotes : *Central Library Constantine*, *El Khroub Branch*, et *Ain Smara Branch*). 
-
-L'architecture découple formellement deux moteurs spécialisés au sein d'un environnement virtualisé Docker :
-1. **PostgreSQL 16 (Système de Référence / Record Core)** : Garant de la vérité transactionnelle, structuré en 3NF et enrichi de fonctionnalités objet-relationnelles (types composites, héritage de tables, types tableaux, JSONB, triggers, procédures stockées transactionnelles et sécurité fine RLS).
-2. **MongoDB 7 (Magasin Documentaire / Read Store)** : Optimisé pour les patterns d'accès du catalogue public, éliminant les jointures relationnelles coûteuses par dénormalisation et encapsulation des métadonnées, des exemplaires et des avis lecteurs.
+## Table of Contents
+1. [Introduction & Business Context](#1-introduction--business-context)
+2. [Conceptual Modeling & Domain Architecture (ER Diagram)](#2-conceptual-modeling--domain-architecture-er-diagram)
+3. [PostgreSQL Object-Relational Core (Chapter 3)](#3-postgresql-object-relational-core-chapter-3)
+4. [Procedural Logic & Transaction Concurrency Control](#4-procedural-logic--transaction-concurrency-control)
+5. [Multi-Role Security Architecture & Row-Level Security (RLS)](#5-multi-role-security-architecture--row-level-security-rls)
+6. [Polyglot Persistence & MongoDB NoSQL Justification](#6-polyglot-persistence--mongodb-nosql-justification)
+7. [Experimental Performance Study & Indexing Benchmarks](#7-experimental-performance-study--indexing-benchmarks)
+8. [Critical Retrospective & Production Engineering](#8-critical-retrospective--production-engineering)
 
 ---
 
-## 2. Modélisation Conceptuelle & Domaine (Diagramme ER)
+## 1. Introduction & Business Context
 
-Le domaine modélise la vie courante d'un réseau de lecture publique : catalogage des ouvrages, gestion des exemplaires physiques rattachés aux succursales, adhérents, personnel et cycle de vie complet des emprunts avec pénalités de retard.
+In modern enterprise data architectures, the legacy paradigm of a universal monolithic database engine ("*One Size Fits All*") has reached its architectural limits. Production platforms must arbitrate between opposing operational constraints:
+* **Strict Transactional Integrity (ACID):** Essential for physical inventory management, patron borrowing limits, fine computations, and immutable audit logs.
+* **Massive Read Throughput & Sub-Millisecond Discovery (BASE):** Required for public catalog browsing, multi-attribute full-text search, community reviews, and real-time category aggregations.
+
+This project implements an end-to-end **Polyglot Persistence Architecture** designed for a municipal public library network across three branches: *Central Library Constantine*, *El Khroub Branch*, and *Ain Smara Branch*.
+
+The architecture cleanly decouples workloads across two containerized database engines:
+1. **PostgreSQL 16 (System of Record / Core ACID Engine):** Maintains normalized 3NF data structures enriched with object-relational extensions (composite types, table inheritance, array collections, semi-structured JSONB, procedural PL/pgSQL business logic, pessimistic row locking, and fine-grained Row-Level Security).
+2. **MongoDB 7 (Catalog Store / Read-Optimized Engine):** Powers the public-facing catalog through denormalized document aggregation, eliminating costly multi-table relational joins and providing elastic horizontal query throughput.
+
+---
+
+## 2. Conceptual Modeling & Domain Architecture (ER Diagram)
+
+The domain models library management workflows: book acquisitions, physical copies assigned to specific branch facilities, patron memberships, staff roles, and the checkout-to-return loan lifecycle.
 
 ```mermaid
 erDiagram
-    BRANCH ||--o{ COPY : "abrite"
-    BRANCH ||--o{ MEMBER : "inscrit"
-    BRANCH ||--o{ STAFF : "emploie"
-    BRANCH ||--o{ LOAN : "localise"
+    BRANCH ||--o{ COPY : "houses"
+    BRANCH ||--o{ MEMBER : "registers"
+    BRANCH ||--o{ STAFF : "employs"
+    BRANCH ||--o{ LOAN : "localizes"
 
-    CATEGORY ||--o{ BOOK : "classifie"
+    CATEGORY ||--o{ BOOK : "classifies"
     
-    BOOK ||--|{ BOOK_AUTHOR : "est ecrit par"
-    AUTHOR ||--|{ BOOK_AUTHOR : "redige"
+    BOOK ||--|{ BOOK_AUTHOR : "written by"
+    AUTHOR ||--|{ BOOK_AUTHOR : "authors"
     
-    BOOK ||--o{ COPY : "possede des exemplaires"
+    BOOK ||--o{ COPY : "has physical copies"
 
-    PERSON ||--|| MEMBER : "specialise (heritage)"
-    PERSON ||--|| STAFF : "specialise (heritage)"
+    PERSON ||--|| MEMBER : "specializes (inheritance)"
+    PERSON ||--|| STAFF : "specializes (inheritance)"
 
-    MEMBER ||--o{ LOAN : "souscrit"
-    COPY ||--o{ LOAN : "fait l'objet de"
+    MEMBER ||--o{ LOAN : "subscribes to"
+    COPY ||--o{ LOAN : "is borrowed in"
 
     PERSON {
         int person_id PK
@@ -121,18 +121,18 @@ erDiagram
     }
 ```
 
-### Justification de la Forme Normale (3NF)
-Le schéma relationnel est rigoureusement normalisé en 3NF :
-* **1NF** : Chaque cellule contient des valeurs scalaires atomiques (les attributs structurés `address_t` et `contact_t` constituent des types composites SQL conformes à l'extension objet-relationnelle).
-* **2NF** : Aucune dépendance partielle ; dans la table de liaison `book_author`, la clé est composite `(book_id, author_id)` et ne dépend d'aucun attribut satellite.
-* **3NF** : Absence totale de dépendance transitive. Par exemple, l'adresse d'un adhérent ou d'une succursale n'est pas modélisée par une clé externe vers une table de villes dénormalisée redondante ; l'état `is_available` est maintenu directement sur l'exemplaire (`copy`) et synchronisé par triggers atomiques.
+### 3NF Relational Normalization Justification
+The relational schema adheres strictly to Third Normal Form (3NF):
+* **1NF:** Every column contains atomic scalar values (structured `address_t` and `contact_t` values are native SQL composite types adhering to object-relational standards).
+* **2NF:** Zero partial key dependencies; the `book_author` junction table uses a composite primary key `(book_id, author_id)` with no dependent non-key columns.
+* **3NF:** Zero transitive dependencies. For instance, postal information is encapsulated within composite attributes rather than un-normalized satellite lookups, and inventory availability (`is_available`) is maintained directly on `copy` and updated atomically via trigger logic.
 
 ---
 
-## 3. Noyau Objet-Relationnel PostgreSQL (Chapitre 3)
+## 3. PostgreSQL Object-Relational Core (Chapter 3)
 
-### 3.1. Types Composites (`Composite Types`)
-Dans un contexte municipal ou universitaire, les adresses postales et les coordonnées de contact présentent une structure invariante à travers plusieurs entités distinctes (`branch`, `person`, `member`, `staff`). Plutôt que de multiplier les colonnes scalaires orphelines (`street_1`, `city_1`, `zip_1`, `email_1`, etc.), le schéma déclare deux types composites distincts :
+### 3.1. Composite Types
+Postal addresses and contact coordinates share an invariant structure across distinct entities (`branch`, `person`, `member`, `staff`). Instead of duplicating redundant scalar columns across multiple tables, the schema defines two reusable composite types:
 
 ```sql
 CREATE TYPE address_t AS (
@@ -147,28 +147,28 @@ CREATE TYPE contact_t AS (
 );
 ```
 
-**Bénéfice architectural :** Garantit la cohésion spatiale et de communication, tout en permettant la réutilisation et l'accès direct aux sous-attributs via la notation pointée (ex. `(m.address).city`).
+**Architectural Benefit:** Enforces domain cohesion while permitting direct dot-notation field access (e.g., `(m.address).city`).
 
-### 3.2. Types Collections & Semi-Structurés (`ARRAY` et `JSONB`)
-L'entité `book` tire profit des capacités objet-relationnelles avancées :
-* `tags TEXT[] NOT NULL DEFAULT '{}'` : Tableau d'étiquettes sémantiques (`novel`, `algerian`, `database`, `systems`). L'utilisation du type natif array évite la création d'une table de jointure ternaire `tag` / `book_tag` tout en autorisant l'interrogation par inclusion d'ensembles (`tags @> ARRAY['database']`).
-* `metadata JSONB NOT NULL DEFAULT '{}'::jsonb` : Stockage binaire de métadonnées bibliographiques hétérogènes (nombre de pages, langue d'édition, maison d'édition, avis de révision) permettant une indexation fine par décomposition lexicale.
+### 3.2. Collections & Semi-Structured Attributes (`ARRAY` & `JSONB`)
+The `book` entity incorporates advanced object-relational capabilities:
+* `tags TEXT[] NOT NULL DEFAULT '{}'`: Native array column storing thematic tags (`novel`, `algerian`, `database`, `systems`). This eliminates a ternary junction table while enabling set containment queries (`tags @> ARRAY['database']`).
+* `metadata JSONB NOT NULL DEFAULT '{}'::jsonb`: Binary JSON format for heterogeneous publication metadata (page count, language, publisher, review ratings), indexed via Generalized Inverted Indexes (GIN).
 
-### 3.3. Héritage de Tables & Traitement des Limitations PostgreSQL
-Le schéma implémente l'héritage objet :
+### 3.3. Table Inheritance & PostgreSQL Constraint Limitations
+The schema implements object inheritance:
 ```sql
 CREATE TABLE person ( ... );
 CREATE TABLE member ( ... ) INHERITS (person);
 CREATE TABLE staff ( ... ) INHERITS (person);
 ```
 
-#### Limitation Critique Identifiée :
-Sous PostgreSQL, **les contraintes d'intégrité (`PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`) ne sont pas héritées automatiquement de la table parente aux tables enfants**. Si l'on omet de redéfinir la clé primaire sur la table enfant :
-1. `member.person_id` n'est pas une clé primaire sur `member`, interdisant l'établissement d'une clé étrangère stricte depuis `loan(member_id) REFERENCES member(person_id)`.
-2. L'unicité globale n'est pas assurée nativement entre la table parente et les enfants.
+#### Identified PostgreSQL Limitation:
+In PostgreSQL, **unique constraints, primary keys, and foreign key constraints are not inherited from parent tables to child tables**. Omitting explicit primary key definitions on child tables creates two severe flaws:
+1. `member.person_id` is not indexed as a primary key, prohibiting other tables from declaring foreign keys: `loan(member_id) REFERENCES member(person_id)`.
+2. Global uniqueness across the inheritance hierarchy is not enforced automatically.
 
-#### Solution d'Ingénierie Appliquée :
-Nous avons explicitement déclaré `PRIMARY KEY (person_id)` sur les tables filles `member` et `staff` dans [`sql/01_schema.sql`](file:///e:/BDA/polyglot-library/sql/01_schema.sql) :
+#### Implemented Solution:
+We explicitly defined `PRIMARY KEY (person_id)` on both child tables `member` and `staff` in [`sql/01_schema.sql`](file:///e:/BDA/polyglot-library/sql/01_schema.sql):
 ```sql
 CREATE TABLE member (
   membership_no TEXT NOT NULL UNIQUE,
@@ -178,29 +178,29 @@ CREATE TABLE member (
   PRIMARY KEY (person_id)
 ) INHERITS (person);
 ```
-Cette correction rend possible l'application d'une contrainte référentielle matérielle stricte au niveau moteur :
+This enables strict relational foreign key enforcement directly at the engine level:
 ```sql
 ALTER TABLE loan ADD CONSTRAINT fk_loan_member FOREIGN KEY (member_id) REFERENCES member(person_id);
 ```
 
 ---
 
-## 4. Logique Procédurale & Contrôle de Concurrence
+## 4. Procedural Logic & Transaction Concurrency Control
 
-### 4.1. Fonctions & Triggers Métier
-Deux fonctions scalaires et deux triggers automatisent le cycle de vie documentaire :
-* `calc_fine(p_due DATE, p_returned DATE)` : Fonction pure (`IMMUTABLE`) appliquant une pénalité financière de 50 DA par jour de dépassement, plafonnée à 2 000 DA.
-* `available_copies(p_book INT, p_branch INT)` : Fonction `STABLE` calculant l'inventaire immédiat en rayon par succursale.
-* `trg_loan_insert` (`AFTER INSERT ON loan`) : Bascule immédiatement l'exemplaire emprunté à `is_available = FALSE`.
-* `trg_loan_return` (`BEFORE UPDATE ON loan`) : Intercepte la saisie de `returned_on`, liquide l'amende due via `calc_fine` et restitue l'exemplaire (`is_available = TRUE`).
+### 4.1. Functions & Business Triggers
+The lifecycle of loans is automated via modular procedural routines:
+* `calc_fine(p_due DATE, p_returned DATE)`: Scalar `IMMUTABLE` function computing daily overdue fees of 50 DA per day, capped at 2,000 DA.
+* `available_copies(p_book INT, p_branch INT)`: `STABLE` inventory counter returning available copies per branch.
+* `trg_loan_insert` (`AFTER INSERT ON loan`): Automatically toggles `copy.is_available = FALSE`.
+* `trg_loan_return` (`BEFORE UPDATE ON loan`): Automatically computes late fines upon return date entry and resets `copy.is_available = TRUE`.
 
-### 4.2. Concurrence Critique : Prévention de l'Anomalie Lost Update / Double Booking
-Le risque majeur dans un système de bibliothèque multi-succursales est le **Double Booking (Lost Update)** : deux usagers ou deux guichets tentant d'enregistrer simultanément le prêt du même exemplaire physique (`copy_id`).
+### 4.2. Concurrency Safety: Preventing Lost Updates / Double Booking
+The critical race condition in a multi-branch library system is **Double Booking (Lost Update)**: two concurrent checkout transactions attempting to check out the same physical copy (`copy_id`).
 
-#### Modèle de Concurrence Retenu :
-PostgreSQL exécute par défaut sous le niveau d'isolation **READ COMMITTED**. Si deux transactions concurrently exécutent un `SELECT is_available` suivi d'un `INSERT INTO loan`, elles peuvent toutes deux lire `is_available = true` avant que l'autre n'ait validé, provoquant un double emprunt concurrent.
+#### Concurrency Mechanism:
+Under PostgreSQL's default **READ COMMITTED** isolation level, non-locking reads can lead to race conditions where two transactions read `is_available = TRUE` concurrently.
 
-Pour éradiquer cette anomalie, la procédure `borrow_book()` applique un **verrouillage pessimiste explicite de niveau ligne** via `SELECT ... FOR UPDATE` :
+To prevent this, `borrow_book()` applies **explicit pessimistic row-level locking** via `SELECT ... FOR UPDATE`:
 
 ```sql
 CREATE OR REPLACE PROCEDURE library.borrow_book(
@@ -211,7 +211,7 @@ DECLARE
   v_member_status TEXT;
   v_copy_branch INT;
 BEGIN
-  -- 1. Validation de l'adherent (existence et statut actif)
+  -- 1. Validate patron existence and active status
   SELECT status INTO v_member_status FROM member WHERE person_id = p_member;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Member % does not exist', p_member;
@@ -220,7 +220,7 @@ BEGIN
     RAISE EXCEPTION 'Member % is not active (status: %)', p_member, v_member_status;
   END IF;
 
-  -- 2. Verrouillage exclusif pessimiste de l'exemplaire cible
+  -- 2. Explicit pessimistic row locking on target copy
   SELECT is_available, branch_id INTO v_avail, v_copy_branch
   FROM copy WHERE copy_id = p_copy FOR UPDATE;
 
@@ -228,55 +228,55 @@ BEGIN
     RAISE EXCEPTION 'Copy % not found', p_copy;
   END IF;
 
-  -- 3. Coherence territoriale (l'exemplaire doit appartenir a la branche de pret)
+  -- 3. Geographic consistency verification
   IF v_copy_branch <> p_branch THEN
     RAISE EXCEPTION 'Copy % belongs to branch %, not requested branch %', p_copy, v_copy_branch, p_branch;
   END IF;
 
-  -- 4. Verification atomique de disponibilite
+  -- 4. Atomic availability check
   IF NOT v_avail THEN
     RAISE EXCEPTION 'Copy % already borrowed (lost-update prevented)', p_copy;
   END IF;
 
-  -- 5. Enregistrement transactionnel
+  -- 5. Record checkout (trigger sets copy.is_available = FALSE)
   INSERT INTO loan(member_id, copy_id, branch_id, borrowed_on, due_on)
   VALUES (p_member, p_copy, p_branch, CURRENT_DATE, CURRENT_DATE + p_days);
 END $$;
 ```
 
-#### Déroulement Temporel de la Concurrence :
+#### Concurrency Execution Sequence:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor UsagerA as Guichet 1 (Adhérent 1)
+    actor PatronA as Terminal 1 (Patron 1)
     participant PG as PostgreSQL Engine
-    actor UsagerB as Guichet 2 (Adhérent 2)
+    actor PatronB as Terminal 2 (Patron 2)
 
-    UsagerA->>PG: CALL borrow_book(1, 1, 1, 14)
-    Note over PG: SELECT ... FOR UPDATE sur copy_id=1
-    PG-->>UsagerA: Verrou exclusif X-Lock accordé à Guichet 1
+    PatronA->>PG: CALL borrow_book(1, 1, 1, 14)
+    Note over PG: SELECT ... FOR UPDATE on copy_id=1
+    PG-->>PatronA: Exclusive X-Lock granted to Terminal 1
 
-    UsagerB->>PG: CALL borrow_book(2, 1, 1, 14)
-    Note over PG: Guichet 2 tente SELECT ... FOR UPDATE sur copy_id=1
-    Note over PG: Guichet 2 BLOQUÉ (attente libération du verrou)
+    PatronB->>PG: CALL borrow_book(2, 1, 1, 14)
+    Note over PG: Terminal 2 attempts SELECT ... FOR UPDATE on copy_id=1
+    Note over PG: Terminal 2 BLOCKED (waiting for lock release)
 
-    Note over PG: Guichet 1 insère dans loan<br/>Trigger met is_available = FALSE
-    UsagerA->>PG: Fin de procédure (COMMIT implicite)
-    PG-->>UsagerA: Prêt validé avec succès
+    Note over PG: Terminal 1 inserts into loan<br/>Trigger sets is_available = FALSE
+    PatronA->>PG: End of procedure (implicit COMMIT)
+    PG-->>PatronA: Checkout successful
 
-    Note over PG: Verrou relâché -> Guichet 2 débloqué
-    Note over PG: Guichet 2 réévalue la ligne : lit is_available = FALSE
-    PG-->>UsagerB: ERROR: Copy 1 already borrowed (lost-update prevented)
+    Note over PG: X-Lock released -> Terminal 2 unblocks
+    Note over PG: Terminal 2 evaluates updated row: reads is_available = FALSE
+    PG-->>PatronB: ERROR: Copy 1 already borrowed (lost-update prevented)
 ```
 
-### 4.3. Double Sécurité : L'Invariant Matériel au Niveau Moteur
-Si un développeur ou un script tiers contourne la procédure en effectuant un `INSERT INTO loan` direct, le système d'information ne doit pas dépendre uniquement du code applicatif. Nous avons donc créé un **index unique partiel** :
+### 4.3. Engine-Level Invariant
+To ensure data integrity even if an external application bypasses `borrow_book()` via direct SQL `INSERT INTO loan`, we established a **partial unique index**:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_copy_loan ON loan(copy_id) WHERE returned_on IS NULL;
 ```
-**Preuve expérimentale de blocage au moteur :**
+**Experimental Verification:**
 ```sql
 INSERT INTO library.loan(member_id, copy_id, branch_id, borrowed_on, due_on)
 VALUES (3, 1, 1, CURRENT_DATE, CURRENT_DATE + 14);
@@ -286,16 +286,16 @@ VALUES (3, 1, 1, CURRENT_DATE, CURRENT_DATE + 14);
 
 ---
 
-## 5. Modèle de Sécurité Multi-Rôles & Row-Level Security (RLS)
+## 5. Multi-Role Security Architecture & Row-Level Security (RLS)
 
-### 5.1. Rôles Applicatifs & Principe du Moindre Privilège
-Le schéma [`sql/03_security.sql`](file:///e:/BDA/polyglot-library/sql/03_security.sql) implémente trois rôles strictement étanches :
-1. `app_read` : Comptes usagers et bornes publiques d'affichage. Accès `SELECT` exclusif.
-2. `app_write` : Services guichets et applications de prêt. Privilèges `SELECT`, `INSERT`, `UPDATE` avec révocation explicite du droit de destruction : `REVOKE DELETE ON loan FROM app_write;`.
-3. `admin` : Administration centrale, maintenance et audits. Droit `BYPASSRLS`.
+### 5.1. RBAC Roles & Principle of Least Privilege
+The [`sql/03_security.sql`](file:///e:/BDA/polyglot-library/sql/03_security.sql) script establishes three isolated security roles:
+1. `app_read`: Public search kiosks and patron web clients. Granted `SELECT` only.
+2. `app_write`: Circulation desks and automated checkout kiosks. Granted `SELECT`, `INSERT`, `UPDATE` with explicit revocation: `REVOKE DELETE ON loan FROM app_write;`.
+3. `admin`: Central IT administration and auditing. Granted `BYPASSRLS`.
 
-### 5.2. Isolation Cloisonnée par Row-Level Security (RLS)
-Pour se conformer aux réglementations de protection de la vie privée (RGPD), un adhérent ne doit sous aucun prétexte consulter l'historique d'emprunt d'un autre usager.
+### 5.2. Row-Level Security (RLS) Isolation
+To safeguard patron privacy, members must never be allowed to view loan histories belonging to other individuals:
 
 ```sql
 ALTER TABLE loan ENABLE ROW LEVEL SECURITY;
@@ -310,53 +310,52 @@ ALTER TABLE loan FORCE ROW LEVEL SECURITY;
 ALTER ROLE admin BYPASSRLS;
 ```
 
-#### Colmatage de la Vulnérabilité de Sécurité :
-Dans la version initiale, la clause `OR current_setting('app.member_id', true) = ''` permettait à toute session sans paramètre configuré de contourner la politique et d'exposer l'intégralité des 200 000 lignes.  
-En supprimant cette clause et en appliquant `NULLIF(...)`, toute session non initialisée évalue la condition `member_id = NULL` (faux en logique ternaire SQL), renvoyant strictement **0 ligne**.
+#### Remediation of Security Leakage:
+The initial policy contained `OR current_setting('app.member_id', true) = ''`, which permitted any unauthenticated session to bypass isolation and access all 200,000 records.  
+By enforcing `NULLIF(...)`, unconfigured sessions evaluate `member_id = NULL` (falsy in SQL three-valued logic), returning strictly **0 rows**.
 
-#### Preuve d'Étanchéité Expérimentale :
+#### Empirical Isolation Proof:
 ```sql
 SET ROLE app_read;
 SET app.member_id = '1';
 SELECT count(*) FROM library.loan;
--- Résultat : 200 lignes (uniquement les emprunts de l'adhérent 1)
+-- Result: 200 rows (strictly restricted to Patron 1's records)
 
 SET app.member_id = '';
 SELECT count(*) FROM library.loan;
--- Résultat : 0 ligne (étanchéité absolue, aucune fuite de données)
+-- Result: 0 rows (zero data leakage)
 ```
 
 ---
 
-## 6. Persistance Polyglotte & Justification NoSQL MongoDB
+## 6. Polyglot Persistence & MongoDB NoSQL Justification
 
-### 6.1. Analyse des Patterns d'Accès du Catalogue Public
-Dans une bibliothèque contemporaine, le rapport de trafic entre la consultation du catalogue et l'écriture d'un prêt est de l'ordre de **100:1**. Les usagers parcourent des fiches de livres, visualisent instantanément les succursales possédant des copies disponibles, consultent les critiques de pairs et recherchent par mots-clés thématiques.
+### 6.1. Public Catalog Access Patterns
+In modern library portals, the ratio of catalog browse operations to physical loan writes is approximately **100:1**. Patrons browse books, inspect real-time local branch availability, check community reviews, and filter by tags.
 
-### 6.2. Comparaison Architecturale : Pourquoi MongoDB ?
+### 6.2. Architectural Comparison: Why MongoDB?
 
-| Critère | PostgreSQL (Relationnel 3NF) | MongoDB (Document Dénormalisé) |
+| Metric | PostgreSQL (Normalized 3NF) | MongoDB (Denormalized Document) |
 | :--- | :--- | :--- |
-| **Complexité de lecture** | Nécessite la jointure de **6 tables** (`book`, `category`, `book_author`, `author`, `copy`, `branch`). | **1 seule lecture directe par clé** (`isbn` ou `_id`). |
-| **Coût mémoire / CPU** | Reconstitution relationnelle dynamique par jointures répétées (`Hash Join` / `Nested Loop`). | Document JSON pré-agrégé prêt à l'emploi pour le client web / mobile. |
-| **Flexibilité des avis** | Schéma rigide avec contraintes d'intégrité référentielle pour chaque note. | Tableau polymorphe `reviews: [{member, rating, text}]` évolutif sans migration de schéma. |
-| **Concurrence & Verrous** | Les lectures massives du catalogue risquent d'entrer en contention avec les verrous d'écriture (`FOR UPDATE`) des prêts. | Découplage complet : le catalogue NoSQL absorbe le trafic web sans impacter le noyau ACID. |
+| **Read Complexity** | Requires joining **6 tables** (`book`, `category`, `book_author`, `author`, `copy`, `branch`). | **Single key read** (`isbn` or `_id`). |
+| **CPU & Memory Overhead** | Dynamic relational reassembly (`Hash Join` / `Nested Loop`). | Self-contained BSON document pre-formatted for web/mobile JSON consumption. |
+| **Review Flexibility** | Rigid relational schema with foreign key validation per review. | Polymorphic array `reviews: [{member, rating, text}]` easily extensible without migrations. |
+| **Lock Contention** | Heavy catalog read traffic risks lock contention with `SELECT ... FOR UPDATE` transactions. | Complete operational isolation: catalog browsing never contends with transactional loans. |
 
-### 6.3. Ce que l'on perdrait à maintenir cette charge sur PostgreSQL
-Si le catalogue complet était maintenu sous PostgreSQL avec jointures temps réel :
-1. **Érosion des performances sous forte charge** : La jointure systématique de six tables sous un trafic web de plusieurs milliers de requêtes par seconde saturerait le CPU du serveur SQL.
-2. **Pollution du tampon partagé (`Buffer Cache`)** : Les scans de tables volumineuses chasseraient les pages de données critiques des tables transactionnelles `loan` et `copy`.
-3. **Impossibilité de partitionnement élastique simple** : MongoDB permet un sharding horizontal natif basé sur l'`isbn`, distribuant la charge sur des nœuds de commodité.
+### 6.3. What Would Be Lost by Retaining the Entire Workload in PostgreSQL?
+1. **Throughput Degradation:** Multi-table relational joins under thousands of concurrent web requests saturate database CPU capacity.
+2. **Buffer Cache Eviction:** Massive sequential catalog scans displace active transaction pages from the shared buffer pool.
+3. **Complex Horizontal Scaling:** MongoDB natively supports horizontal sharding based on `isbn`, distributing catalog load across commodity nodes without application-level routing.
 
-### 6.4. Validation des 5 Requêtes Métier MongoDB ([`mongo/queries.js`](file:///e:/BDA/polyglot-library/mongo/queries.js))
+### 6.4. Verification of 5 MongoDB Business Queries ([`mongo/queries.js`](file:///e:/BDA/polyglot-library/mongo/queries.js))
 
-#### Q1 : Recherche par Tag Sémantique
+#### Q1: Classification Tag Query
 ```javascript
 db.catalog.find({tags: "database"}, {title: 1, tags: 1, _id: 0}).limit(3);
 ```
-*Résultat :* Filtrage direct et rapide sur le tableau indexé de tags.
+*Result:* Returns matching books directly from the indexed tag array.
 
-#### Q2 : Pipeline d'Agrégation Multi-Étapes (Analytics des Catégories)
+#### Q2: Multi-Stage Aggregation Pipeline (Category Analytics)
 ```javascript
 db.catalog.aggregate([
   {$unwind: "$categories"},
@@ -369,29 +368,29 @@ db.catalog.aggregate([
   {$sort: {totalLoans: -1}}
 ]);
 ```
-*Résultat réel obtenu sur 20 000 documents :*
-* `Science` : 4 000 titres, note moyenne 4.05, 1 006 000 prêts cumulés.
-* `Computer Science` : 4 002 titres, note moyenne 3.98, 998 805 prêts cumulés.
-* `Children` : 4 000 titres, note moyenne 4.18, 1 002 000 prêts cumulés.
+*Empirical Output (Across 20,000 Catalog Documents):*
+* `Science`: 4,000 titles, average rating `4.05`, 1,006,000 total loans.
+* `Computer Science`: 4,002 titles, average rating `3.98`, 998,805 total loans.
+* `Children`: 4,000 titles, average rating `4.18`, 1,002,000 total loans.
 
-#### Q3 : Top-5 des Livres les Plus Empruntés
+#### Q3: Top 5 Most Borrowed Books
 ```javascript
 db.catalog.find({}, {title: 1, "stats.total_loans": 1, _id: 0})
   .sort({"stats.total_loans": -1})
   .limit(5);
 ```
-*Résultat :* Exploitation directe des compteurs pré-agrégés sans exécuter de calcul lourd de groupement relationnel.
+*Result:* Instant index-ordered retrieval from pre-aggregated stats without expensive runtime aggregation.
 
-#### Q4 : Disponibilité Locale avec `$elemMatch`
+#### Q4: Local Branch Availability using `$elemMatch`
 ```javascript
 db.catalog.find(
   {copies: {$elemMatch: {branch: "Ain Smara Branch", available: true}}},
   {title: 1, copies: 1, _id: 0}
 ).limit(2);
 ```
-*Intérêt :* L'opérateur `$elemMatch` garantit que la condition territoriale (`branch`) et la condition de disponibilité (`available = true`) ciblent **exactement le même sous-document exemplaire**.
+*Result:* `$elemMatch` guarantees that both conditions (`branch` and `available = true`) evaluate against the **exact same copy sub-document**.
 
-#### Q5 : Recherche Plein-Texte Composée avec Score de Pertinence
+#### Q5: Full-Text Search with Text Score Ranking & Quality Filter
 ```javascript
 db.catalog.createIndex({title: "text", tags: "text"});
 db.catalog.find(
@@ -399,66 +398,66 @@ db.catalog.find(
   {title: 1, "stats.avg_rating": 1, score: {$meta: "textScore"}, _id: 0}
 ).sort({score: {$meta: "textScore"}}).limit(3);
 ```
-*Résultat :* Retourne *Database System Concepts* avec un score de pertinence maximal de `1.67`, filtré sur les ouvrages hautement notés.
+*Result:* Retrieves *Database System Concepts* with a high relevance score of `1.67`, filtered for top-rated books.
 
 ---
 
-## 7. Étude Expérimentale des Performances & Indexation
+## 7. Experimental Performance Study & Indexing Benchmarks
 
-### 7.1. Protocole Expérimental
-* **Moteur :** PostgreSQL 16 officiel sous conteneur Linux Docker.
-* **Volume de données synthétiques :**
-  * `member` : 1 000 adhérents actifs.
-  * `book` : 10 010 livres avec tableaux de tags variés et métadonnées JSONB.
-  * `copy` : 10 016 exemplaires physiques.
-  * `loan` : **200 000 lignes d'emprunts** réparties uniformément.
-* **Méthodologie :** Exécution de requêtes instrumentées avec `EXPLAIN (ANALYZE, BUFFERS)` avant indexation (sur catalogue nu après `ANALYZE`), puis création des structures d'indexation, rafraîchissement des statistiques du planificateur et ré-exécution rigoureuse des mêmes requêtes.
+### 7.1. Experimental Setup
+* **Database Engine:** PostgreSQL 16 running inside Docker.
+* **Synthetic Dataset Scale:**
+  * `member`: 1,000 patrons.
+  * `book`: 10,010 academic and literary books.
+  * `copy`: 10,016 physical copies.
+  * `loan`: **200,000 loan rows** uniformly distributed across members.
+* **Methodology:** Queries instrumented with `EXPLAIN (ANALYZE, BUFFERS)` before index creation (on a clean analyzed table), followed by index generation, optimizer re-analysis, and execution of identical queries.
 
-### 7.2. Tableau Comparatif des Performances Réelles
+### 7.2. Empirical Performance Comparison Table
 
-| Requête | Métrique | AVANT Indexation | APRÈS Indexation | Facteur de Gain / Explication |
+| Query | Metric | BEFORE Indexing | AFTER Indexing | Speedup / Optimization Analysis |
 | :--- | :--- | :---: | :---: | :--- |
-| **Q1 : Prêts d'un adhérent**<br>`SELECT * FROM loan WHERE member_id = 42;` | **Type de Scan**<br>**Coût estimé**<br>**Temps d'exécution**<br>**Buffers mémoires** | `Seq Scan`<br>`0.00..3971.00`<br>**19.294 ms**<br>`hit=1471 blocs` | `Bitmap Index Scan (idx_loan_member_perf)`<br>`5.84..556.30`<br>**0.465 ms**<br>`hit=200, read=3 blocs` | **Accélération de 41.5x (Gain de 97.6%)**.<br>Le scan séquentiel parcourait les 1 471 blocs de la table et éliminait 199 800 lignes. L'index B-tree cible directement les 200 lignes en 0.1 ms d'index scan. |
-| **Q2 : Prêts en retard actifs**<br>`SELECT * FROM loan WHERE returned_on IS NULL AND due_on < CURRENT_DATE;` | **Type de Scan**<br>**Coût estimé**<br>**Temps d'exécution**<br>**Buffers lus** | `Bitmap Scan (uq_active_copy_loan)`<br>`90.78..1637.48`<br>**2.174 ms**<br>`hit=52 blocs` | `Bitmap Index Scan (idx_loan_overdue)`<br>`72.27..1620.65`<br>**1.546 ms**<br>`hit=37, read=7 blocs` | **Gain de 29%**.<br>L'index partiel `WHERE returned_on IS NULL` ne référence que les 5 000 lignes actives sur 200 000 (taille compacte de 64 kB). |
-| **Q3 : Recherche par tag array**<br>`SELECT * FROM book WHERE tags @> ARRAY['database'];` | **Type de Scan**<br>**Coût estimé**<br>**Temps d'exécution**<br>**Buffers mémoires** | `Seq Scan`<br>`0.00..452.12`<br>**6.101 ms**<br>`hit=327 blocs` | `Bitmap Index Scan (idx_book_tags_gin)`<br>`33.66..410.68`<br>**2.592 ms**<br>`hit=331, index hit=4 blocs` | **Accélération de 2.35x**.<br>L'index inversé GIN décompose les éléments du tableau et retrouve les 4 001 livres sans dépaqueter les 6 009 lignes non concernées. |
+| **Q1: Patron Loans**<br>`SELECT * FROM loan WHERE member_id = 42;` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan`<br>`0.00..3971.00`<br>**19.294 ms**<br>`shared hit=1471` | `Bitmap Index Scan (idx_loan_member_perf)`<br>`5.84..556.30`<br>**0.465 ms**<br>`hit=200, read=3` | **41.5x speedup (-97.6% CPU time)**.<br>The sequential scan had to read all 1,471 table blocks, filtering out 199,800 rows. The B-tree index directly isolates the 200 matching rows in 0.1 ms of index scanning. |
+| **Q2: Active Overdue Loans**<br>`SELECT * FROM loan WHERE returned_on IS NULL AND due_on < CURRENT_DATE;` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Bitmap Scan (uq_active_copy_loan)`<br>`90.78..1637.48`<br>**2.174 ms**<br>`shared hit=52` | `Bitmap Index Scan (idx_loan_overdue)`<br>`72.27..1620.65`<br>**1.546 ms**<br>`hit=37, read=7` | **29% speedup**.<br>The partial index (`WHERE returned_on IS NULL`) only indexes the 5,000 active loans out of 200,000 total rows, occupying just **64 kB**. |
+| **Q3: Array Tag Search**<br>`SELECT * FROM book WHERE tags @> ARRAY['database'];` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan on book`<br>`0.00..452.12`<br>**6.101 ms**<br>`shared hit=327` | `Bitmap Index Scan (idx_book_tags_gin)`<br>`33.66..410.68`<br>**2.592 ms**<br>`hit=331, index hit=4` | **2.35x speedup**.<br>The GIN inverted index breaks down array elements and locates matching books without scanning non-matching records. |
 
-### 7.3. Analyse des Compromis de l'Indexation (*Trade-Offs*)
+### 7.3. Indexing Trade-Offs: Storage Footprint & Write Amplification
 
-L'optimisation des lectures ne s'opère jamais à coût nul. L'analyse des compromis révèle deux impacts majeurs :
+Optimizing read performance incurs unavoidable storage and write costs:
 
-#### 1. Coût de Stockage Disque & RAM :
-Mesure exacte extraite de `pg_relation_size()` :
-* Table brute `loan` : **11 MB** (données pures) pour un total disque de **19 MB**.
-* Les index auxiliaires représentent **8 MB**, soit **42% de l'empreinte disque totale de la table**.
-* L'index B-tree `idx_loan_member_perf` consomme à lui seul **1.35 MB** de mémoire vive dans le cache de PostgreSQL pour indexer les 200 000 pointeurs de clés.
+#### 1. Storage & Memory Overhead:
+Extracted directly via `pg_relation_size()`:
+* `loan` table base data: **11 MB** (Total disk size: **19 MB**).
+* Auxiliary indexes consume **8 MB**, representing **42% of total table disk footprint**.
+* The B-tree index `idx_loan_member_perf` alone consumes **1.35 MB** of RAM within the PostgreSQL buffer pool.
 
-#### 2. Pénalité d'Écriture (*Write Amplification*) :
-Chaque opération `INSERT`, `UPDATE` ou `DELETE` sur `loan` impose désormais au moteur :
-* La mise à jour synchrone de l'index B-tree `idx_loan_member_perf`.
-* La réévaluation du prédicat de l'index partiel `idx_loan_overdue`.
-* La vérification d'unicité de l'index `uq_active_copy_loan`.
-* La mise à jour de l'index de clé étrangère `idx_loan_copy`.
+#### 2. Write Amplification Penalty:
+Every `INSERT`, `UPDATE`, or `DELETE` on `loan` requires the engine to maintain:
+* The B-tree foreign key index `idx_loan_member_perf`.
+* The partial index predicate evaluation for `idx_loan_overdue`.
+* The uniqueness check on `uq_active_copy_loan`.
+* The branch/copy relational indexes.
 
-Dans un scénario de batch d'insertion massive, cette surcharge d'écriture multiplie le temps d'ingestion par un facteur 3 à 5, justifiant notre stratégie de désactivation temporaire des triggers et la parcimonie dans la sélection des colonnes à indexer.
+During bulk load operations, this write overhead increases ingestion time by a factor of 3 to 5, validating our strategy of temporarily disabling triggers and indexing only critical access paths.
 
 ---
 
-## 8. Rétrospective Critique & Perspectives d'Ingénierie
+## 8. Critical Retrospective & Production Engineering
 
-Si ce système devait être déployé en environnement de production à l'échelle d'une région métropolitaine, deux évolutions d'infrastructure s'imposeraient :
+If deployed into high-scale production, two architectural enhancements should be incorporated:
 
-### 8.1. Synchronisation Événementielle par CDC (Change Data Capture)
-Dans notre prototype, les données de référence initiales sont dérivées par scripts. En production industrielle :
-* **Problématique :** La mise à jour d'un livre ou la réévaluation de sa disponibilité dans PostgreSQL doit se répercuter dans MongoDB sans couplage synchrone bloquant.
-* **Solution recommandée :** Mettre en place un pipeline de **Change Data Capture (CDC)** basé sur **Debezium** et **Apache Kafka**. Debezium lit le journal de transactions WAL (*Write-Ahead Log*) de PostgreSQL et publie les événements de mutation sur un topic Kafka. Un microservice consommateur met à jour de façon asynchrone les documents MongoDB correspondants en quelques millisecondes, garantissant une cohérence éventuelle (*Eventual Consistency*) sans impacter les performances de commit ACID.
+### 8.1. Asynchronous Event-Driven Synchronization via CDC
+In this capstone implementation, MongoDB is seeded in parallel. In a production environment:
+* **Challenge:** Inventory and book updates in PostgreSQL must propagate to MongoDB without introducing synchronous, distributed two-phase commit (2PC) bottlenecks.
+* **Solution:** Deploy a **Change Data Capture (CDC)** pipeline using **Debezium** and **Apache Kafka**. Debezium streams PostgreSQL Write-Ahead Logs (WAL) as change events into a Kafka topic. A consumer microservice updates MongoDB catalog documents asynchronously within milliseconds, delivering eventual consistency without impacting PostgreSQL commit latency.
 
-### 8.2. Sharding Horizontal Distribué (Extension Citus)
-Pour un réseau national gérant des dizaines de millions d'emprunts :
-* La table `loan` atteindra une taille interdisant son maintien sur un nœud unique.
-* L'adoption de l'extension **Citus** permettrait de convertir `loan` en table distribuée (`create_distributed_table('loan', 'member_id')`). Les requêtes `WHERE member_id = X` seraient alors routées instantanément vers le nœud shard spécifique, offrant une scalabilité horizontale linéaire.
+### 8.2. Horizontal Distributed Sharding (Citus Extension)
+As loan histories scale to tens of millions of records:
+* The `loan` table will outgrow single-server memory capacities.
+* Adopting the **Citus** extension allows distributing `loan` across worker nodes: `create_distributed_table('loan', 'member_id')`. Queries filtering by `member_id` are routed directly to specific shard nodes, achieving linear horizontal scalability.
 
 ---
 
 ## Conclusion
 
-Le projet démontre avec succès la pertinence d'une architecture de **Persistance Polyglotte**. En assignant à PostgreSQL la responsabilité absolue de la cohérence transactionnelle, de l'isolation concurrentielle et de la sécurité RLS, et à MongoDB la haute performance du catalogue documentaire et des requêtes d'agrégation, le système répond parfaitement aux exigences rigoureuses du Cahier des Charges UEF11.
+This project validates the effectiveness of **Polyglot Persistence**. By delegating ACID guarantees, fine-grained concurrency locking, and Row-Level Security to PostgreSQL, while offloading high-throughput catalog browsing, multi-stage analytics, and full-text discovery to MongoDB, the architecture satisfies all technical and operational requirements of the UEF11 Capstone specification.

@@ -1,13 +1,12 @@
-
-// Component B : 5 Requetes MongoDB
+// Component B : 5 MongoDB Analytical & Search Queries
 db = db.getSiblingDB('library');
 
-// Q1 : Recherche par tag de classification
-print("--- Q1 : Livres par tag (database) ---");
+// Q1: Query by Classification Tag
+print("--- Q1: Books by Tag ('database') ---");
 printjson(db.catalog.find({tags: "database"}, {title: 1, tags: 1, _id: 0}).limit(3).toArray());
 
-// Q2 : Aggregation multi-etapes - moyenne des notes et total des prets par categorie
-print("--- Q2 : Aggregation par categorie ---");
+// Q2: Multi-Stage Aggregation Pipeline: Average Rating & Total Loans by Category
+print("--- Q2: Category Analytics Aggregation Pipeline ---");
 printjson(db.catalog.aggregate([
   {$unwind: "$categories"},
   {$group: {
@@ -19,21 +18,21 @@ printjson(db.catalog.aggregate([
   {$sort: {totalLoans: -1}}
 ]).toArray());
 
-// Q3 : Top 5 des livres les plus empruntes
-print("--- Q3 : Top 5 des livres les plus empruntes ---");
+// Q3: Top 5 Most Borrowed Books (Direct Projection from Pre-Aggregated Metrics)
+print("--- Q3: Top 5 Most Borrowed Books ---");
 printjson(db.catalog.find({}, {title: 1, "stats.total_loans": 1, _id: 0})
   .sort({"stats.total_loans": -1})
   .limit(5).toArray());
 
-// Q4 : Copies disponibles dans une branche donnee ($elemMatch pour cibler le meme exemplaire)
-print("--- Q4 : Copies disponibles a Ain Smara Branch ---");
+// Q4: Available Copies in a Specific Branch using $elemMatch
+print("--- Q4: Available Copies at Ain Smara Branch ($elemMatch) ---");
 printjson(db.catalog.find(
   {copies: {$elemMatch: {branch: "Ain Smara Branch", available: true}}},
   {title: 1, copies: 1, _id: 0}
 ).limit(2).toArray());
 
-// Q5 : Recherche textuelle plein-texte combinee avec un filtre de qualite (note >= 4.0)
-print("--- Q5 : Recherche texte 'database' avec filtre note >= 4.0 ---");
+// Q5: Full-Text Search combined with Quality Rating Filter (Rating >= 4.0)
+print("--- Q5: Full-Text Search for 'database' with Minimum Rating >= 4.0 ---");
 db.catalog.createIndex({title: "text", tags: "text"});
 printjson(db.catalog.find(
   {

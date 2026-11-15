@@ -1,8 +1,8 @@
-# Rapport 8-15 pages - plan
-1. Domaine + ER
-2. Pourquoi object-relational ici (composite, array, heritage)
-3. PL/pgSQL + transaction-safety (anomalie + preuve)
-4. Securite (roles + RLS)
-5. NoSQL : access pattern, pourquoi MongoDB, ce qu'on perd en PostgreSQL
-6. Performance : 3 requetes, tableau before/after EXPLAIN ANALYZE, trade-off
-7. Reflection : ce qu'on changerait
+# Report Outline (8–15 Pages)
+1. Domain Description & Conceptual Modeling (Mermaid ER Diagram)
+2. Object-Relational Database Core in PostgreSQL (Composite types, arrays, table inheritance caveats)
+3. PL/pgSQL Business Logic & Transaction Concurrency Safety (Lost-Update anomaly proof)
+4. Multi-Role Security Model & Row-Level Security (RBAC + RLS leakage prevention)
+5. NoSQL Justification: Public Catalog Access Patterns, MongoDB Fit, and Relational Limitations
+6. Experimental Performance Evaluation: 3 Before/After EXPLAIN ANALYZE Queries & Storage Trade-offs
+7. Critical Retrospective & Production Engineering (CDC Debezium/Kafka & Citus Sharding)

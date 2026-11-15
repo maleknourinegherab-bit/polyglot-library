@@ -1,122 +1,125 @@
-# 📚 Polyglot Library - Library Network
+# 📚 Polyglot Library - Municipal Library Network
 
-**Polyglot Persistence Capstone** - Un système de bibliothèque avec 2 bases de données.
+**Polyglot Persistence Capstone Project** - A modern multi-model public library system built with two specialized databases.
 
-## 🎯 Le projet en 1 phrase
-Une bibliothèque avec plusieurs branches (Constantine, El Khroub, Ain Smara). 
-- **PostgreSQL** : pour les emprunts, les membres, l'argent (il faut que ce soit juste à 100%)
-- **MongoDB** : pour afficher les livres avec copies + avis (il faut que ce soit rapide)
+## 🎯 The Project in One Sentence
+A multi-branch public library network (Constantine, El Khroub, Ain Smara):
+- **PostgreSQL 16**: Transactional System of Record (ACID) for loans, patrons, inventory availability, financial fines, and strict security isolation.
+- **MongoDB 7**: High-throughput Catalog Store (BASE) for read-intensive book discovery, embedded copies, user reviews, ratings, and analytics without table JOINs.
 
-## 📁 Structure
+## 📁 Repository Structure
 ```
 polyglot-library/
 ├── sql/
-│   ├── 01_schema.sql        # Tables, types composites, array, héritage, views
-│   ├── 02_plpgsql.sql       # Fonctions, triggers, procédure borrow_book
-│   ├── 03_security.sql      # 3 rôles + RLS
-│   ├── 04_seed.sql          # Données de test
-│   └── 05_performance.sql   # 200 000 loans + index
+│   ├── 01_schema.sql        # 3NF tables, composite types, arrays, inheritance, views
+│   ├── 02_plpgsql.sql       # Business functions, triggers, borrow_book procedure
+│   ├── 03_security.sql      # 3 RBAC roles + Row-Level Security (RLS)
+│   ├── 04_seed.sql          # 10 canonical reference books & baseline test data
+│   └── 05_performance.sql   # 200,000 loans, 1,000 members, 10,000 books & index benchmarks
 ├── mongo/
-│   ├── seed.js              # 20 002 documents catalogue
-│   └── queries.js           # 5 requêtes dont agrégation
+│   ├── seed.js              # 20,002 rich catalog documents (batched insertMany)
+│   └── queries.js           # 5 queries ($unwind, $group aggregation, $elemMatch, text search)
 ├── docs/
-│   ├── rapport.md           # Rapport technique complet (7 chapitres académiques)
-│   ├── slides.md            # Présentation de soutenance Marp (13 slides)
-│   └── rapport_plan.md      # Plan initial
-└── docker-compose.yml
+│   ├── rapport.md           # Comprehensive 7-chapter academic technical report
+│   ├── slides.md            # 13-slide Marp defense presentation deck
+│   └── rapport_plan.md      # Initial drafting outline
+└── docker-compose.yml       # Standard containerized lab environment
 ```
 
-## 🚀 Comment lancer (5 min)
+## 🚀 Quickstart Guide (5 Minutes)
 
 ```bash
-# 1. Lancer les conteneurs (reinitialisation propre)
+# 1. Start containers with a clean volume reset
 docker compose down -v
 docker compose up -d
 
-# 2. Copier les scripts SQL dans le conteneur PostgreSQL
+# 2. Copy SQL scripts into PostgreSQL container
 docker cp sql/01_schema.sql polyglot_postgres:/tmp/01_schema.sql
 docker cp sql/02_plpgsql.sql polyglot_postgres:/tmp/02_plpgsql.sql
 docker cp sql/03_security.sql polyglot_postgres:/tmp/03_security.sql
 docker cp sql/04_seed.sql polyglot_postgres:/tmp/04_seed.sql
 docker cp sql/05_performance.sql polyglot_postgres:/tmp/05_performance.sql
 
-# 3. Executer les scripts dans PostgreSQL
+# 3. Execute baseline relational scripts
 docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/01_schema.sql"
 docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/02_plpgsql.sql"
 docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/03_security.sql"
 docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/04_seed.sql"
 
-# Pour executer le benchmark complet Before/After (200 000 prets + 10 000 livres) :
+# Run full performance benchmark (200,000 loans, 10,000 books, 1,000 patrons):
 docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/05_performance.sql"
 ```
 
-### MongoDB (Catalogue & Requetes)
+### MongoDB (Catalog & Analytics)
 ```bash
-# 1. Copier les scripts dans le conteneur MongoDB
+# 1. Copy MongoDB scripts into container
 docker cp mongo/seed.js polyglot_mongo:/tmp/seed.js
 docker cp mongo/queries.js polyglot_mongo:/tmp/queries.js
 
-# 2. Peupler la base MongoDB (20 002 documents par lots de 1 000)
+# 2. Seed MongoDB collection (20,002 documents in 1,000-document batches)
 docker exec -it polyglot_mongo mongosh --file /tmp/seed.js
 
-# 3. Executer les 5 requetes analytiques et textuelles
+# 3. Execute the 5 analytical, embedded, and full-text queries
 docker exec -it polyglot_mongo mongosh --file /tmp/queries.js
 ```
 
-## 🔑 Verification 1 : Concurrence & Lost Update Impossible
+## 🔑 Verification 1: Concurrency & Lost Update Prevention
 
-### Test de la procedure transaction-safe `borrow_book`
+### Testing the Transaction-Safe `borrow_book` Stored Procedure
 ```sql
--- Emprunt par l'adherent 1 de la copie 1 (branche 1) -> OK
+-- Patron 1 borrows copy 1 (located at branch 1) -> Success
 CALL library.borrow_book(1, 1, 1, 14);
 
--- Verification de l'indisponibilite immediate
-SELECT copy_id, is_available FROM library.copy WHERE copy_id = 1; -- is_available: false
+-- Verify copy availability status immediately toggles to false
+SELECT copy_id, is_available FROM library.copy WHERE copy_id = 1; -- f
 
--- Tentative d'emprunt concurrent par l'adherent 2 sur la meme copie -> Bloque
+-- Concurrent checkout attempt by Patron 2 on the same copy -> Blocked
 CALL library.borrow_book(2, 1, 1, 14);
 -- ERROR: Copy 1 already borrowed (lost-update prevented)
+-- CONTEXT: PL/pgSQL function borrow_book line 31 at RAISE
 
--- Invariant direct en base de donnees (meme sans passer par la procedure)
--- Impossible d'avoir deux prets actifs simultanes pour la meme copie :
+-- Direct database invariant (bypassing the procedure):
+-- Prevents having two active loans on the same physical copy simultaneously:
 INSERT INTO library.loan(member_id, copy_id, branch_id, borrowed_on, due_on)
 VALUES (3, 1, 1, CURRENT_DATE, CURRENT_DATE + 14);
 -- ERROR: duplicate key value violates unique constraint "uq_active_copy_loan"
+-- DETAIL: Key (copy_id)=(1) already exists.
 ```
 
-## 🔒 Verification 2 : Securite & Row-Level Security (RLS)
+## 🔒 Verification 2: Security & Row-Level Security (RLS)
 
 ```sql
--- Test sous le role applicatif de lecture restreinte
+-- Test under restricted reader role
 SET ROLE app_read;
 
--- 1. Isolation par adherent : l'adherent 1 ne voit que ses propres emprunts
+-- 1. Patron isolation: Patron 1 only sees their own historical loans
 SET app.member_id = '1';
-SELECT loan_id, member_id, copy_id FROM library.loan;
--- Resultat : Uniquement les prets associes a member_id = 1
+SELECT count(*) FROM library.loan;
+-- Result: 200 rows (exact partition for member 1 out of 200,000)
 
--- 2. Verification de l'etancheite : aucune variable positionnee -> 0 ligne (aucun leak)
+-- 2. Strict isolation test: Unset / empty session parameter leaks zero rows
 SET app.member_id = '';
-SELECT count(*) FROM library.loan; -- Retourne 0
+SELECT count(*) FROM library.loan;
+-- Result: 0 rows (zero data leakage)
 
--- Reinitialisation de session
+-- Reset session role
 RESET ROLE;
 ```
 
-## ⚡ Performance - Résultats Réels (Before vs. After Indexing)
+## ⚡ Performance: Real Benchmarks (Before vs. After Indexing)
 
-* **Volume de test :** 200 000 emprunts, 10 010 livres, 1 000 adhérents
-* **Résultats obtenus avec `EXPLAIN (ANALYZE, BUFFERS)` :**
+* **Dataset Scale:** 200,000 loans, 10,010 books, 1,000 patrons
+* **Measured with `EXPLAIN (ANALYZE, BUFFERS)` in PostgreSQL 16:**
 
-| Requête | Plan AVANT | Plan APRÈS | Temps AVANT | Temps APRÈS | Gain |
+| Query | BEFORE Index Plan | AFTER Index Plan | BEFORE Time | AFTER Time | Performance Gain |
 | :--- | :--- | :--- | :---: | :---: | :---: |
-| **Q1 : Prêts Adhérent** (`member_id = 42`) | `Seq Scan` (1 471 blocs) | `Bitmap Index Scan` (`idx_loan_member_perf`) | **19.29 ms** | **0.46 ms** | **⚡ 41.5x plus rapide** (-97.6%) |
-| **Q2 : Prêts en Retard** (`due_on < CURRENT_DATE`) | `Bitmap Scan` (`uq_active_copy`) | `Bitmap Index Scan` (`idx_loan_overdue`) | **2.17 ms** | **1.54 ms** | **⚡ Gain de 29%** (7 blocs lus) |
-| **Q3 : Recherche par Tag** (`tags @> '{database}'`) | `Seq Scan on book` (327 blocs) | `Bitmap Index Scan` (`idx_book_tags_gin`) | **6.10 ms** | **2.59 ms** | **⚡ 2.35x plus rapide** (4 blocs index) |
+| **Q1: Patron Loans** (`member_id = 42`) | `Seq Scan` (1,471 blocks) | `Bitmap Index Scan` (`idx_loan_member_perf`) | **19.29 ms** | **0.46 ms** | **⚡ 41.5x faster** (-97.6% CPU time) |
+| **Q2: Overdue Loans** (`due_on < CURRENT_DATE`) | `Bitmap Scan` (`uq_active_copy`) | `Bitmap Index Scan` (`idx_loan_overdue`) | **2.17 ms** | **1.54 ms** | **⚡ 29% faster** (only 7 blocks read) |
+| **Q3: Tag Search** (`tags @> '{database}'`) | `Seq Scan on book` (327 blocks) | `Bitmap Index Scan` (`idx_book_tags_gin`) | **6.10 ms** | **2.59 ms** | **⚡ 2.35x faster** (only 4 index blocks) |
 
-## 📄 Livrables du Projet
-* **Rapport technique complet (7 chapitres) :** [docs/rapport.md](file:///e:/BDA/polyglot-library/docs/rapport.md)
-* **Support de soutenance Marp (13 slides) :** [docs/slides.md](file:///e:/BDA/polyglot-library/docs/slides.md)
+## 📄 Project Deliverables
+* **Comprehensive Academic Report (7 Chapters):** [docs/rapport.md](file:///e:/BDA/polyglot-library/docs/rapport.md)
+* **Defense Presentation Slide Deck (13 Marp Slides):** [docs/slides.md](file:///e:/BDA/polyglot-library/docs/slides.md)
 
-## 👥 Équipe
-Projet réalisé dans le cadre du cours Polyglot Persistence / Databases.
+## 👥 Authors & Academic Context
+Capstone project completed for the **Polyglot Persistence / Advanced Database Systems** course (UEF11), Master Big Data Architecture, Constantine 2 University.

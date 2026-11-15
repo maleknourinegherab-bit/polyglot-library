@@ -1,68 +1,67 @@
-
-// Component B : MongoDB - Catalog documents
-// Un document = un livre + ses copies + reviews + tags
-// Derive de PostgreSQL : meme ISBN, meme titre, references authentiques
+// Component B: MongoDB - Catalog Documents
+// Document Model: 1 Document = 1 Book + Embedded Copies + Embedded Reviews + Tags + Stats
+// Derived from PostgreSQL: Identical ISBNs, Titles, and Canonical Authors
 db = db.getSiblingDB('library');
 db.catalog.drop();
 
-// 1. Documents initiaux de reference alignes sur le seed PostgreSQL
+// 1. Initial Reference Documents aligned with PostgreSQL Baseline
 db.catalog.insertMany([
   {
     isbn: "9782020053754", title: "Nedjma",
-    authors: [{name:"Kateb Yacine", country:"Algeria"}],
-    categories: ["Novel","Algerian Literature"],
-    tags: ["roman","algerien","classique"],
+    authors: [{name: "Kateb Yacine", country: "Algeria"}],
+    categories: ["Novel", "Algerian Literature"],
+    tags: ["novel", "algerian", "classic"],
     copies: [
-      {barcode:"BC-001", branch:"Central Library", available:true},
-      {barcode:"BC-002", branch:"Ain Smara Branch", available:true}
+      {barcode: "BC-001", branch: "Central Library", available: true},
+      {barcode: "BC-002", branch: "Ain Smara Branch", available: true}
     ],
     reviews: [
-      {member:"Rania Guerfi", rating:5, text:"Chef-d'oeuvre absolu de la litterature algerienne."},
-      {member:"Amine Khelifi", rating:4, text:"Polyphonique, difficile mais sublime."}
+      {member: "Rania Guerfi", rating: 5, text: "Absolute masterpiece of modern Algerian literature."},
+      {member: "Amine Khelifi", rating: 4, text: "Complex polyphonic narrative, poetic and deeply moving."}
     ],
     stats: {total_loans: 142, avg_rating: 4.8}
   },
   {
     isbn: "9782020309721", title: "La Grande Maison",
-    authors: [{name:"Mohammed Dib", country:"Algeria"}],
-    categories: ["Novel","Algerian Literature"],
-    tags: ["roman","algerien","trilogie"],
-    copies: [{barcode:"BC-003", branch:"El Khroub Branch", available:true}],
-    reviews: [{member:"Yasmine Bouaziz", rating:5, text:"Témoignage poignant et écriture magistrale."}],
+    authors: [{name: "Mohammed Dib", country: "Algeria"}],
+    categories: ["Novel", "Algerian Literature"],
+    tags: ["novel", "algerian", "trilogy"],
+    copies: [{barcode: "BC-003", branch: "El Khroub Branch", available: true}],
+    reviews: [{member: "Yasmine Bouaziz", rating: 5, text: "Poignant testimony and masterful storytelling."}],
     stats: {total_loans: 98, avg_rating: 4.7}
   },
   {
     isbn: "9780078022159", title: "Database System Concepts",
-    authors: [{name:"Abraham Silberschatz", country:"USA"}],
-    categories: ["Computer Science","Databases"],
-    tags: ["database","sql","systems","academic"],
+    authors: [{name: "Abraham Silberschatz", country: "USA"}],
+    categories: ["Computer Science", "Databases"],
+    tags: ["database", "sql", "systems", "academic"],
     copies: [
-      {barcode:"BC-007", branch:"Central Library", available:false},
-      {barcode:"BC-008", branch:"El Khroub Branch", available:true}
+      {barcode: "BC-007", branch: "Central Library", available: false},
+      {barcode: "BC-008", branch: "El Khroub Branch", available: true}
     ],
     reviews: [
-      {member:"Karim Mansouri", rating:5, text:"The definitive academic textbook for database internals and SQL."},
-      {member:"Meriem Saidi", rating:5, text:"Comprehensive coverage of transaction isolation and concurrency."}
+      {member: "Karim Mansouri", rating: 5, text: "The definitive academic textbook for database internals and SQL."},
+      {member: "Meriem Saidi", rating: 5, text: "Comprehensive coverage of transaction isolation, recovery, and concurrency."}
     ],
     stats: {total_loans: 420, avg_rating: 4.9}
   },
   {
     isbn: "9781449373320", title: "Designing Data-Intensive Applications",
-    authors: [{name:"Martin Kleppmann", country:"UK"}],
-    categories: ["Computer Science","Distributed Systems"],
-    tags: ["distributed","systems","storage","scalability"],
+    authors: [{name: "Martin Kleppmann", country: "UK"}],
+    categories: ["Computer Science", "Distributed Systems"],
+    tags: ["distributed", "systems", "storage", "scalability"],
     copies: [
-      {barcode:"BC-009", branch:"Central Library", available:true},
-      {barcode:"BC-010", branch:"Ain Smara Branch", available:true}
+      {barcode: "BC-009", branch: "Central Library", available: true},
+      {barcode: "BC-010", branch: "Ain Smara Branch", available: true}
     ],
     reviews: [
-      {member:"Amine Khelifi", rating:5, text:"Best book on distributed data systems, replication, and partitioning."}
+      {member: "Amine Khelifi", rating: 5, text: "The best book on distributed data systems, replication, and partitioning."}
     ],
     stats: {total_loans: 385, avg_rating: 4.9}
   }
 ]);
 
-// 2. Insertion en volume par lots de 1 000 (20 000 documents avec titres et avis realistes)
+// 2. Batched Volume Generation (20,000 Documents in Chunks of 1,000)
 const branches = ["Central Library", "El Khroub Branch", "Ain Smara Branch"];
 const categoriesList = [
   ["Novel", "Literature"],
@@ -72,30 +71,30 @@ const categoriesList = [
   ["Children", "Education"]
 ];
 const tagsList = [
-  ["roman", "fiction", "bestseller", "classique"],
+  ["novel", "fiction", "bestseller", "classic"],
   ["database", "sql", "systems", "scalability"],
-  ["science", "physique", "recherche", "espace"],
-  ["histoire", "algerie", "patrimoine", "civilisation"],
+  ["science", "physics", "research", "space"],
+  ["history", "algeria", "heritage", "civilization"],
   ["children", "illustrated", "stories", "pedagogy"]
 ];
 
 const titlePrefixes = [
   "Introduction to", "Principles of", "Advanced Concepts in", "Foundations of", "The Art of",
-  "Traite de", "Les Fondements de", "Manuel de", "Histoire Critique de", "Architectures Modernes de",
-  "The Design of", "Essai sur", "The Engineering of", "The Science of", "Pratique de"
+  "Treatise on", "Fundamentals of", "Handbook of", "Critical History of", "Modern Architectures of",
+  "The Design of", "Essays on", "The Engineering of", "The Science of", "Applied Practice of"
 ];
 const titleTopics = [
-  "Distributed Databases", "Modern Operating Systems", "Litterature Algerienne", "Quantum Physics", "Civilisations Antiques",
-  "Cloud Architecture", "Machine Learning Systems", "Data Engineering", "Philosophie Contemporaine", "Algorithmes et Complexite",
-  "Reseaux Informatiques", "Histoire Medievale", "Astrophysique Nucleaire", "Microservices & DevOps", "Genie Logiciel Avance"
+  "Distributed Databases", "Modern Operating Systems", "Algerian Literature", "Quantum Physics", "Ancient Civilizations",
+  "Cloud Architecture", "Machine Learning Systems", "Data Engineering", "Contemporary Philosophy", "Algorithms & Complexity",
+  "Computer Networks", "Medieval History", "Nuclear Astrophysics", "Microservices & DevOps", "Advanced Software Engineering"
 ];
 
 const reviewPool = [
-  {member: "Rania Guerfi", rating: 5, text: "Ouvrage remarquable, concepts presentes avec une grande clarte."},
-  {member: "Amine Khelifi", rating: 4, text: "Très bonne référence technique, riche en exemples concrets."},
-  {member: "Yasmine Bouaziz", rating: 5, text: "Un ouvrage indispensable pour tout chercheur ou etudiant."},
-  {member: "Karim Mansouri", rating: 4, text: "Essential reading with rigorous analysis and solid theoretical foundations."},
-  {member: "Meriem Saidi", rating: 5, text: "Excellent pédagogie et profondeur d'analyse incontestable."}
+  {member: "Rania Guerfi", rating: 5, text: "Remarkable book; complex concepts presented with brilliant clarity."},
+  {member: "Amine Khelifi", rating: 4, text: "Highly practical reference, rich in real-world architectural examples."},
+  {member: "Yasmine Bouaziz", rating: 5, text: "An indispensable cornerstone reference for researchers and university students."},
+  {member: "Karim Mansouri", rating: 4, text: "Essential reading featuring rigorous mathematical and theoretical foundations."},
+  {member: "Meriem Saidi", rating: 5, text: "Outstanding pedagogy and deep analytical insights into distributed engineering."}
 ];
 
 const batchSize = 1000;
@@ -108,7 +107,7 @@ for (let batch = 0; batch < totalDocs / batchSize; batch++) {
     const catIdx = id % categoriesList.length;
     const branchPrimary = branches[id % branches.length];
     const branchSecondary = branches[(id + 1) % branches.length];
-    const hasReview = (id % 3 === 0); // ~33% de livres avec avis
+    const hasReview = (id % 3 === 0); // ~33% of catalog books populated with user reviews
 
     const generatedTitle = titlePrefixes[id % titlePrefixes.length] + " " +
       titleTopics[Math.floor(id / titlePrefixes.length) % titleTopics.length] +
@@ -117,7 +116,7 @@ for (let batch = 0; batch < totalDocs / batchSize; batch++) {
     docs.push({
       isbn: "978" + String(3000000000 + id),
       title: generatedTitle,
-      authors: [{name: "Author " + (id % 500), country: (id % 2 === 0 ? "Algeria" : "France")}],
+      authors: [{name: "Author " + (id % 500), country: (id % 2 === 0 ? "Algeria" : "UK")}],
       categories: categoriesList[catIdx],
       tags: tagsList[catIdx],
       copies: [
