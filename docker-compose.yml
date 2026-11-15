@@ -17,6 +17,68 @@ services:
       - "27017:27017"
     volumes:
       - mongodata:/data/db
+
+  # ============================================================
+  # Optional Citus Distributed Cluster Profile: ["citus"]
+  # Run with: docker compose --profile citus up -d
+  # ============================================================
+  citus_coordinator:
+    image: citusdata/citus:12.1
+    container_name: citus_coordinator
+    profiles: ["citus"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: library_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - citus_coord_data:/var/lib/postgresql/data
+
+  citus_worker_1:
+    image: citusdata/citus:12.1
+    container_name: citus_worker_1
+    profiles: ["citus"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: library_db
+    volumes:
+      - citus_w1_data:/var/lib/postgresql/data
+
+  citus_worker_2:
+    image: citusdata/citus:12.1
+    container_name: citus_worker_2
+    profiles: ["citus"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: library_db
+    volumes:
+      - citus_w2_data:/var/lib/postgresql/data
+
+  citus_manager:
+    image: citusdata/citus:12.1
+    container_name: citus_manager
+    profiles: ["citus"]
+    restart: "no"
+    environment:
+      PGPASSWORD: postgres
+    depends_on:
+      - citus_coordinator
+      - citus_worker_1
+      - citus_worker_2
+    entrypoint: >
+      bash -c "
+        until pg_isready -h citus_coordinator -p 5432 -U postgres -d library_db; do sleep 1; done;
+        until pg_isready -h citus_worker_1 -p 5432 -U postgres -d library_db; do sleep 1; done;
+        until pg_isready -h citus_worker_2 -p 5432 -U postgres -d library_db; do sleep 1; done;
+        psql -h citus_coordinator -U postgres -d library_db -c \"SELECT citus_add_node('citus_worker_1', 5432); SELECT citus_add_node('citus_worker_2', 5432);\"
+      "
+
 volumes:
   pgdata:
   mongodata:
+  citus_coord_data:
+  citus_w1_data:
+  citus_w2_data:

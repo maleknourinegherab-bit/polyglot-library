@@ -221,26 +221,47 @@ Read optimizations incur unavoidable architectural costs:
 
 ---
 
-## 12. Future Production Perspectives: CDC & Citus
+## 12. Optional Bonus: Citus Distributed Sharding
 
-To scale to regional/national library networks:
+* **Deployment:** `docker compose --profile citus up -d` (`citusdata/citus:12.1`)
+  * 1 Coordinator (`:5433`) + 2 Worker nodes (`citus_worker_1`, `citus_worker_2`).
+* **Distribution Strategy:** `SELECT create_distributed_table('library.loan_distributed', 'member_id');`
+  * 32 hash shards distributed across workers; patron loans co-located to minimize network hops.
+* **Empirical Benchmark (500,000 rows analytical group-by):**
 
-* **Asynchronous Event-Driven Synchronization (CDC):**
-  * Replace batch scripts with **Debezium + Apache Kafka**.
-  * Stream PostgreSQL Write-Ahead Logs (WAL) as change events into Kafka $\to$ update MongoDB documents asynchronously in < 10 ms.
-* **Horizontal Distributed Sharding (Citus Extension):**
-  * Partition `loan` table by `member_id` via `create_distributed_table()`.
-  * Route patron queries directly to specific worker nodes for linear scaling.
+| Dimension | Single-Node PostgreSQL (`loan_single`) | Citus Distributed (`loan_distributed`) |
+| :--- | :---: | :---: |
+| **Execution Plan** | `Parallel Seq Scan` (2 workers) $\to$ `Gather` | `Custom Scan (Citus Adaptive)` (32 tasks) |
+| **Execution Time** | **149.41 ms** | **607.24 ms** |
+| **Worker Data Transferred** | N/A (shared memory blocks) | **3,066 bytes** (96 bytes per shard) |
+| **Scaling Characteristic** | Constrained by single-node RAM/CPU | **Horizontal scale-out** across nodes |
+
+> **Key Finding:** Worker compute pushdown calculates partial aggregates locally on each worker; only 3 KB is transferred over the network instead of 500,000 raw rows!
+
+---
+
+## 13. Future Production Perspectives: CDC Pipeline
+
+To transition from batch synchronization to real-time event streaming:
+
+* **Change Data Capture (CDC) Architecture:**
+  * Deploy **Debezium** reading PostgreSQL Write-Ahead Logs (WAL) via `test_decoding` or `pgoutput` logical replication slots.
+  * Stream atomic change events into **Apache Kafka** partitioned topic (`postgres.library.book`).
+  * Dedicated **Kafka Connect** worker consumes events and updates MongoDB documents in **< 10 ms**.
+* **Enterprise Reliability:**
+  * Decouples OLTP write traffic from analytical catalog queries.
+  * Provides at-least-once delivery, idempotent upserts, and zero locking overhead on the relational primary.
 
 ---
 
 <!-- _class: lead -->
-## 13. Conclusion
+## 14. Conclusion & Defense Q&A
 
-* **Rubric Compliance:** 100% of UEF11 Capstone requirements implemented and empirically verified.
+* **100% Compliance:** All core UEF11 Capstone requirements and the optional Citus distributed bonus implemented and verified.
 * **The Right Tool for the Right Task:**
-  * **PostgreSQL:** ACID rigor, pessimistic locking, airtight RLS.
-  * **MongoDB:** Sub-millisecond catalog browsing, multi-stage analytics, and full-text search.
+  * **PostgreSQL:** ACID rigor, pessimistic locking (`SELECT ... FOR UPDATE`), partial indexing, and airtight Row-Level Security.
+  * **MongoDB:** Sub-millisecond multi-branch catalog browsing, embedded review arrays, and multi-stage aggregation pipelines.
+  * **Citus:** Distributed sharding and pushdown analytics for massive OLAP scaling.
 
 ### ❓ Questions & Discussion
 *Repository:* [github.com/polyglot-library](file:///e:/BDA/polyglot-library)

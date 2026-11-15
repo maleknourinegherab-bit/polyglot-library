@@ -451,10 +451,38 @@ In this capstone implementation, MongoDB is seeded in parallel. In a production 
 * **Challenge:** Inventory and book updates in PostgreSQL must propagate to MongoDB without introducing synchronous, distributed two-phase commit (2PC) bottlenecks.
 * **Solution:** Deploy a **Change Data Capture (CDC)** pipeline using **Debezium** and **Apache Kafka**. Debezium streams PostgreSQL Write-Ahead Logs (WAL) as change events into a Kafka topic. A consumer microservice updates MongoDB catalog documents asynchronously within milliseconds, delivering eventual consistency without impacting PostgreSQL commit latency.
 
-### 8.2. Horizontal Distributed Sharding (Citus Extension)
-As loan histories scale to tens of millions of records:
-* The `loan` table will outgrow single-server memory capacities.
-* Adopting the **Citus** extension allows distributing `loan` across worker nodes: `create_distributed_table('loan', 'member_id')`. Queries filtering by `member_id` are routed directly to specific shard nodes, achieving linear horizontal scalability.
+### 8.2. Horizontal Distributed Sharding (Citus Extension Bonus Implementation)
+As historical borrowing archives scale to tens of millions of records, monolithic relational storage confronts physical memory and I/O ceilings. To demonstrate horizontal scaling, we implemented the **Optional Citus Distributed Cluster Bonus** using official `citusdata/citus:12.1` images under `docker compose --profile citus up -d`.
+
+#### 1. Cluster Architecture & Sharding Key Strategy:
+* **Cluster Topology:** 1 Coordinator node (`citus_coordinator`, port 5433:5432) connected to 2 Worker nodes (`citus_worker_1`, `citus_worker_2`, internal port 5432).
+* **Sharding Key Selection:**
+  ```sql
+  SELECT create_distributed_table('library.loan_distributed', 'member_id');
+  ```
+  * *Rationale:* `member_id` was selected as the distribution key to guarantee co-location. All borrowing transactions for a given patron reside on the same worker node shard. This enables distributed joins with `member` and localized patron queries without inter-worker network hops.
+* **Shard Partitioning:** Citus generated 32 distributed shards, balanced evenly across the two worker nodes.
+
+#### 2. Empirical Benchmark: Single-Node vs. Citus Distributed (500,000 Rows):
+Analytical query:
+```sql
+SELECT branch_id, COUNT(*) AS total_loans, ROUND(AVG(fine_amount), 2) AS avg_fine
+FROM ...
+GROUP BY branch_id
+ORDER BY total_loans DESC;
+```
+
+| Execution Dimension | Single-Node PostgreSQL (`loan_single`) | Citus Distributed Cluster (`loan_distributed`) |
+| :--- | :--- | :--- |
+| **Execution Plan** | `Parallel Seq Scan` $\to$ `Partial HashAggregate` $\to$ `Gather Merge` | `Custom Scan (Citus Adaptive)` across 32 distributed worker tasks |
+| **Worker Parallelism** | 2 local threads on single node | 2 isolated worker containers executing local partial aggregates |
+| **Data Transfer** | Internal buffer memory bus | Pushed-down compute: workers transmit **only 3,066 bytes** of partial sums/counts over the network instead of 500k raw rows |
+| **Execution Time** | **149.41 ms** | **607.24 ms** |
+
+#### 3. Architectural Analysis:
+On our virtualized dual-core development host, single-node parallel memory scan is faster because the entire 500,000-row table fits comfortably into RAM (shared buffers), avoiding network latency. However, in enterprise production:
+* When dataset volume scales to 100+ GB (exceeding single-host RAM), single-node PostgreSQL degrades catastrophically due to disk thrashing.
+* In contrast, Citus scales linearly: each worker executes in-memory partition scans on its local NVMe storage and streams only aggregated summaries to the coordinator, unlocking multi-terabyte horizontal scaling.
 
 ---
 

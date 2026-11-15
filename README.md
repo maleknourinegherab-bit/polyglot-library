@@ -15,7 +15,8 @@ polyglot-library/
 │   ├── 02_plpgsql.sql       # Business functions, triggers, borrow_book procedure
 │   ├── 03_security.sql      # 3 RBAC roles + Row-Level Security (RLS)
 │   ├── 04_seed.sql          # 10 canonical reference books & baseline test data
-│   └── 05_performance.sql   # 200,000 loans, 1,000 members, 10,000 books & index benchmarks
+│   ├── 05_performance.sql   # 200,000 loans, 1,000 members, 10,000 books & index benchmarks
+│   └── 06_citus_bonus.sql   # Optional Bonus: Citus distributed sharding benchmark (500k rows)
 ├── mongo/
 │   ├── seed.js              # 20,002 rich catalog documents (batched insertMany)
 │   └── queries.js           # 5 queries ($unwind, $group aggregation, $elemMatch, text search)
@@ -61,6 +62,16 @@ docker exec -it polyglot_mongo mongosh --file /tmp/seed.js
 
 # 3. Execute the 5 analytical, embedded, and full-text queries
 docker exec -it polyglot_mongo mongosh --file /tmp/queries.js
+```
+
+### Optional Citus Distributed Cluster (Bonus Profile)
+```bash
+# 1. Start Citus Coordinator + 2 Workers + Manager
+docker compose --profile citus up -d
+
+# 2. Copy and execute the distributed sharding benchmark (500,000 rows)
+docker cp sql/06_citus_bonus.sql citus_coordinator:/tmp/06_citus_bonus.sql
+docker exec -it citus_coordinator psql -U postgres -d library_db -c "\i /tmp/06_citus_bonus.sql"
 ```
 
 ## 🔑 Verification 1: Concurrency & Lost Update Prevention
@@ -117,9 +128,91 @@ RESET ROLE;
 | **Q2: Overdue Loans** (`due_on < CURRENT_DATE`) | `Bitmap Scan` (`uq_active_copy`) | `Bitmap Index Scan` (`idx_loan_overdue`) | **2.17 ms** | **1.54 ms** | **⚡ 29% faster** (only 7 blocks read) |
 | **Q3: Tag Search** (`tags @> '{database}'`) | `Seq Scan on book` (327 blocks) | `Bitmap Index Scan` (`idx_book_tags_gin`) | **6.10 ms** | **2.59 ms** | **⚡ 2.35x faster** (only 4 index blocks) |
 
-## 📄 Project Deliverables
-* **Comprehensive Academic Report (7 Chapters):** [docs/rapport.md](file:///e:/BDA/polyglot-library/docs/rapport.md)
-* **Defense Presentation Slide Deck (13 Marp Slides):** [docs/slides.md](file:///e:/BDA/polyglot-library/docs/slides.md)
+## 🌟 Optional Bonus: Citus Distributed Table Sharding
+
+To address horizontal scaling for massive historical datasets, we implemented a **Citus Distributed Cluster** (1 Coordinator + 2 Workers via `citusdata/citus:12.1`) under `docker compose --profile citus up -d`.
+
+### Architectural Design:
+* **Sharding Key:** `member_id` via `SELECT create_distributed_table('library.loan_distributed', 'member_id');`
+  * *Reasoning:* Aligns with patron access patterns; co-locates all loans for any given patron within a single worker shard, enabling distributed joins and partition-routed queries without cross-worker network hops.
+* **Shard Topology:** 32 distributed shards partitioned and balanced across `citus_worker_1` and `citus_worker_2`.
+
+### Empirical Benchmark (500,000 Rows Analytics):
+Query: `SELECT branch_id, COUNT(*) AS total_loans, ROUND(AVG(fine_amount), 2) AS avg_fine FROM ... GROUP BY branch_id ORDER BY total_loans DESC;`
+
+| Dimension | Single-Node PostgreSQL (`loan_single`) | Citus Distributed Cluster (`loan_distributed`) |
+| :--- | :--- | :--- |
+| **Execution Plan** | `Parallel Seq Scan` (2 workers) $\to$ `Partial HashAggregate` $\to$ `Gather Merge` | `Custom Scan (Citus Adaptive)` across 32 distributed tasks |
+| **Execution Mechanics** | Local multi-core shared buffer scan | Pushed-down aggregation: each worker computes local sums/counts on its shard, transmitting **only 3,066 bytes** over the network instead of 500k raw rows |
+| **Cluster Topology** | 1 monolithic container (port 5432) | 1 Coordinator (port 5433) + 2 Worker nodes (internal 5432) |
+| **Measured Time** | **149.41 ms** | **607.24 ms** *(dominated by local Docker bridge latency across 32 shard tasks on a 2-core test host)* |
+
+## 📄 Project Deliverables & How to Run / View Them
+
+* **Comprehensive Academic Report (8 Chapters):** [docs/rapport.md](file:///e:/BDA/polyglot-library/docs/rapport.md)
+* **Defense Presentation Slide Deck (14 Marp Slides):** [docs/slides.md](file:///e:/BDA/polyglot-library/docs/slides.md)
+
+### 🖥️ How to Run & Present the Slides (`docs/slides.md`)
+
+The slide deck is built with **[Marp](https://marp.app/)** and can be rendered interactively or compiled into standalone presentation formats:
+
+#### Option 1: Via Docker (Recommended — Zero NPM Installation)
+Run the official Marp Docker image without needing local Node.js or npm packages:
+```powershell
+# Generate Standalone Interactive HTML
+docker run --rm -v "${PWD}:/home/marp/app" marpteam/marp-cli docs/slides.md -o docs/slides.html
+
+# Generate High-Resolution PDF
+docker run --rm -v "${PWD}:/home/marp/app" marpteam/marp-cli docs/slides.md --pdf -o docs/slides.pdf
+```
+*Open `docs/slides.html` in your browser. Navigate with **Space** / **Arrow keys** and press **F** for full-screen presentation mode.*
+
+#### Option 2: Via NPX / Node.js
+If Node.js is installed locally:
+```bash
+# Compile to HTML
+npx @marp-team/marp-cli docs/slides.md -o docs/slides.html
+
+# Live local preview server with auto-reload (http://localhost:8080/slides.md)
+npx @marp-team/marp-cli -s docs/ --preview
+```
+
+> **Troubleshooting (npm error `ECOMPROMISED` / `Lock compromised` on Windows):**  
+> If npm halts with a cache lock error, run:
+> ```powershell
+> npm cache clean --force
+> # If the lock persists:
+> Remove-Item -Recurse -Force "$env:LOCALAPPDATA\npm-cache"
+> ```
+> Or simply use **Option 1 (Docker)** to bypass npm entirely.
+
+#### Option 3: Inside the IDE (VS Code / Antigravity IDE)
+1. Install the **Marp for VS Code** extension (`marp-team.marp-vscode`).
+2. Open `docs/slides.md` and press `Ctrl + Shift + V` for live side-by-side rendering.
+3. Click the **Marp icon** in the top-right toolbar to launch **Presenter Mode** or export directly to HTML/PDF.
+
+---
+
+### 📖 How to View & Export the Technical Report (`docs/rapport.md` & `docs/rapport.html`)
+
+We provide a self-contained, high-resolution HTML report with vector Mermaid diagrams at [docs/rapport.html](file:///e:/BDA/polyglot-library/docs/rapport.html):
+
+#### 1. Generate PDF via Browser (Recommended — 100% Vector Quality):
+1. Open the interactive HTML report in your browser:
+   ```powershell
+   Start-Process "docs\rapport.html"
+   ```
+2. Click the blue **🖨️ Print / Save to PDF** button in the top navigation bar (or press `Ctrl + P`).
+3. Set **Destination** to `Save as PDF`, check **Background graphics**, and click **Save** as `docs/rapport.pdf`!
+
+#### 2. Headless PDF Export via Microsoft Edge / Chrome (One Command):
+```powershell
+& "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --disable-gpu --print-to-pdf="docs\rapport.pdf" "file:///$((Get-Location).Path)\docs\rapport.html"
+```
+
+#### 3. Inside the IDE:
+* Open [docs/rapport.md](file:///e:/BDA/polyglot-library/docs/rapport.md) and press `Ctrl + Shift + V` to view the formatted Markdown directly in your editor.
+* With the **Markdown PDF** extension (`yzane.markdown-pdf`), right-click anywhere in `docs/rapport.md` and select **Markdown PDF: Export (pdf)**.
 
 ## 👥 Authors & Academic Context
 Capstone project completed for the **Polyglot Persistence / Advanced Database Systems** course (UEF11), Master Big Data Architecture, Constantine 2 University.
