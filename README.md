@@ -20,7 +20,9 @@ polyglot-library/
 │   ├── seed.js              # 20 002 documents catalogue
 │   └── queries.js           # 5 requêtes dont agrégation
 ├── docs/
-│   └── rapport_plan.md
+│   ├── rapport.md           # Rapport technique complet (7 chapitres académiques)
+│   ├── slides.md            # Présentation de soutenance Marp (13 slides)
+│   └── rapport_plan.md      # Plan initial
 └── docker-compose.yml
 ```
 
@@ -100,6 +102,21 @@ SELECT count(*) FROM library.loan; -- Retourne 0
 -- Reinitialisation de session
 RESET ROLE;
 ```
+
+## ⚡ Performance - Résultats Réels (Before vs. After Indexing)
+
+* **Volume de test :** 200 000 emprunts, 10 010 livres, 1 000 adhérents
+* **Résultats obtenus avec `EXPLAIN (ANALYZE, BUFFERS)` :**
+
+| Requête | Plan AVANT | Plan APRÈS | Temps AVANT | Temps APRÈS | Gain |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| **Q1 : Prêts Adhérent** (`member_id = 42`) | `Seq Scan` (1 471 blocs) | `Bitmap Index Scan` (`idx_loan_member_perf`) | **19.29 ms** | **0.46 ms** | **⚡ 41.5x plus rapide** (-97.6%) |
+| **Q2 : Prêts en Retard** (`due_on < CURRENT_DATE`) | `Bitmap Scan` (`uq_active_copy`) | `Bitmap Index Scan` (`idx_loan_overdue`) | **2.17 ms** | **1.54 ms** | **⚡ Gain de 29%** (7 blocs lus) |
+| **Q3 : Recherche par Tag** (`tags @> '{database}'`) | `Seq Scan on book` (327 blocs) | `Bitmap Index Scan` (`idx_book_tags_gin`) | **6.10 ms** | **2.59 ms** | **⚡ 2.35x plus rapide** (4 blocs index) |
+
+## 📄 Livrables du Projet
+* **Rapport technique complet (7 chapitres) :** [docs/rapport.md](file:///e:/BDA/polyglot-library/docs/rapport.md)
+* **Support de soutenance Marp (13 slides) :** [docs/slides.md](file:///e:/BDA/polyglot-library/docs/slides.md)
 
 ## 👥 Équipe
 Projet réalisé dans le cadre du cours Polyglot Persistence / Databases.
