@@ -132,3 +132,8 @@ for (let batch = 0; batch < totalDocs / batchSize; batch++) {
   }
   db.catalog.insertMany(docs);
 }
+
+// 3. Secondary Indexes on Catalog Collection
+db.catalog.createIndex({ tags: 1 });
+db.catalog.createIndex({ "copies.branch": 1, "copies.available": 1 });
+db.catalog.createIndex({ "stats.total_loans": -1 });

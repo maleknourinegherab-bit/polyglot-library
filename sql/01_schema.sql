@@ -126,7 +126,7 @@ CREATE INDEX idx_copy_book ON copy(book_id);
 CREATE INDEX idx_book_category ON book(category_id);
 
 -- ---------- Views ----------
-CREATE VIEW v_active_loans AS
+CREATE VIEW v_active_loans WITH (security_invoker = true) AS
 SELECT l.loan_id, m.full_name AS member_name, b.title, br.name AS branch_name,
        l.borrowed_on, l.due_on,
        (l.due_on < CURRENT_DATE AND l.returned_on IS NULL) AS is_overdue

@@ -107,3 +107,16 @@ INSERT INTO copy(book_id, branch_id, barcode, condition, is_available) VALUES
  (10, 1, 'BC-015', 'new', true),
  (10, 3, 'BC-016', 'good', true)
 ON CONFLICT (barcode) DO NOTHING;
+
+-- 8. Branch Staff (inherits person; explicit person_id preserves sequence 1..1000 for 05_performance.sql)
+INSERT INTO library.staff(person_id, full_name, contact, address, role, branch_id, salary) VALUES
+ (10001, 'Nabil Boubekeur', ROW('nabil.boubekeur@library.constantine.dz', '0551000001')::contact_t, ROW('12 Rue Abane Ramdane', 'Constantine', '25000')::address_t, 'manager', 1, 95000.00)
+ON CONFLICT (person_id) DO NOTHING;
+
+INSERT INTO library.staff(person_id, full_name, contact, address, role, branch_id, salary) VALUES
+ (10002, 'Samira Benali', ROW('samira.benali@library.constantine.dz', '0551000002')::contact_t, ROW('45 Cite El Mokrani', 'El Khroub', '25100')::address_t, 'librarian', 2, 68000.00)
+ON CONFLICT (person_id) DO NOTHING;
+
+INSERT INTO library.staff(person_id, full_name, contact, address, role, branch_id, salary) VALUES
+ (10003, 'Tarek Merabet', ROW('tarek.merabet@library.constantine.dz', '0551000003')::contact_t, ROW('8 Lotissement Zouaghi', 'Ain Smara', '25010')::address_t, 'assistant', 3, 48000.00)
+ON CONFLICT (person_id) DO NOTHING;
