@@ -319,12 +319,14 @@ By enforcing `NULLIF(...)`, unconfigured sessions evaluate `member_id = NULL` (f
 SET ROLE app_read;
 SET app.member_id = '1';
 SELECT count(*) FROM library.loan;
--- Result: 200 rows (strictly restricted to Patron 1's records)
+-- Current baseline result: 0 rows (no loans belong to member 1)
 
 SET app.member_id = '';
 SELECT count(*) FROM library.loan;
 -- Result: 0 rows (zero data leakage)
 ```
+
+The RLS policy itself is verified: the configured member context isolates rows, and an empty context returns zero rows. The earlier 200-row result requires the 200,000-row `05_performance.sql` dataset; that dataset is not currently installed in the live database.
 
 ---
 
@@ -368,7 +370,7 @@ db.catalog.aggregate([
   {$sort: {totalLoans: -1}}
 ]);
 ```
-*Empirical Output (Across 20,000 Catalog Documents):*
+*Empirical Output (Across 20,004 Catalog Documents):*
 * `Science`: 4,000 titles, average rating `4.05`, 1,006,000 total loans.
 * `Computer Science`: 4,002 titles, average rating `3.98`, 998,805 total loans.
 * `Children`: 4,000 titles, average rating `4.18`, 1,002,000 total loans.
@@ -400,36 +402,42 @@ db.catalog.find(
 ```
 *Result:* Retrieves *Database System Concepts* with a high relevance score of `1.67`, filtered for top-rated books.
 
+### 6.5. Polyglot Consistency and Error Handling
+The two stores have intentionally different authority boundaries:
+* PostgreSQL owns member identity, physical copy availability, loans, due dates, fines, and transactional enforcement.
+* MongoDB owns rich catalog presentation, embedded reviews, ratings, tags, and discovery queries.
+* Catalog records are joined by ISBN. A missing MongoDB document does not block PostgreSQL-backed title or availability data.
+* MongoDB `copies[].available` values are not authoritative; live borrowing availability must come from PostgreSQL.
+* No CDC or automatic synchronization is implemented. The repository currently relies on parallel seed scripts, so catalog and inventory data can temporarily diverge.
+* Missing database services produce connection errors; invalid borrow inputs raise explicit errors; `return_book` currently returns success without an explicit error when no loan row matches the supplied ID.
+
 ---
 
 ## 7. Experimental Performance Study & Indexing Benchmarks
 
 ### 7.1. Experimental Setup
 * **Database Engine:** PostgreSQL 16 running inside Docker.
-* **Synthetic Dataset Scale:**
+* **Persistent Dataset Scale in `05_performance.sql`:**
   * `member`: 1,000 patrons.
   * `book`: 10,010 academic and literary books.
   * `copy`: 10,016 physical copies.
   * `loan`: **200,000 loan rows** uniformly distributed across members.
-* **Methodology:** Queries instrumented with `EXPLAIN (ANALYZE, BUFFERS)` before index creation (on a clean analyzed table), followed by index generation, optimizer re-analysis, and execution of identical queries.
+* **Fresh Verification Method:** Because the persistent benchmark dataset and indexes are not installed in the current live database, the three workloads were repeated in temporary tables containing 200,000 loans and 10,000 books. `EXPLAIN (ANALYZE, BUFFERS)` was run before and after temporary B-tree/GIN indexes, then the transaction was rolled back.
 
 ### 7.2. Empirical Performance Comparison Table
 
 | Query | Metric | BEFORE Indexing | AFTER Indexing | Speedup / Optimization Analysis |
 | :--- | :--- | :---: | :---: | :--- |
-| **Q1: Patron Loans**<br>`SELECT * FROM loan WHERE member_id = 42;` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan`<br>`0.00..3971.00`<br>**19.294 ms**<br>`shared hit=1471` | `Bitmap Index Scan (idx_loan_member_perf)`<br>`5.84..556.30`<br>**0.465 ms**<br>`hit=200, read=3` | **41.5x speedup (-97.6% CPU time)**.<br>The sequential scan had to read all 1,471 table blocks, filtering out 199,800 rows. The B-tree index directly isolates the 200 matching rows in 0.1 ms of index scanning. |
-| **Q2: Active Overdue Loans**<br>`SELECT * FROM loan WHERE returned_on IS NULL AND due_on < CURRENT_DATE;` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Bitmap Scan (uq_active_copy_loan)`<br>`90.78..1637.48`<br>**2.174 ms**<br>`shared hit=52` | `Bitmap Index Scan (idx_loan_overdue)`<br>`72.27..1620.65`<br>**1.546 ms**<br>`hit=37, read=7` | **29% speedup**.<br>The partial index (`WHERE returned_on IS NULL`) only indexes the 5,000 active loans out of 200,000 total rows, occupying just **64 kB**. |
-| **Q3: Array Tag Search**<br>`SELECT * FROM book WHERE tags @> ARRAY['database'];` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan on book`<br>`0.00..452.12`<br>**6.101 ms**<br>`shared hit=327` | `Bitmap Index Scan (idx_book_tags_gin)`<br>`33.66..410.68`<br>**2.592 ms**<br>`hit=331, index hit=4` | **2.35x speedup**.<br>The GIN inverted index breaks down array elements and locates matching books without scanning non-matching records. |
+| **Q1: Patron Loans**<br>`SELECT * FROM tmp_loan WHERE member_id = 42;` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan`<br>`0.00..4162.00`<br>**14.063 ms**<br>`local read=1662` | `Bitmap Index Scan (tmp_loan_member_idx)`<br>`5.84..570.64`<br>**0.434 ms**<br>`local read=3` | **32.4x speedup**.<br>The sequential scan filtered out 199,800 rows; the B-tree index isolated 200 rows. |
+| **Q2: Active Overdue Loans**<br>`SELECT * FROM tmp_loan WHERE returned_on IS NULL AND due_on < CURRENT_DATE;` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan`<br>`0.00..4662.00`<br>**16.337 ms**<br>`local read=1662` | `Bitmap Index Scan (tmp_loan_overdue_idx)`<br>`69.48..1803.48`<br>**0.884 ms**<br>`local read=7` | **18.5x speedup**.<br>The partial index targeted the 5,000 active rows. |
+| **Q3: Array Tag Search**<br>`SELECT * FROM tmp_book WHERE tags @> ARRAY['database'];` | **Scan Type**<br>**Cost**<br>**Execution Time**<br>**Buffer Pages** | `Seq Scan on tmp_book`<br>`0.00..237.00`<br>**4.342 ms**<br>`local read=112` | `Bitmap Index Scan (tmp_book_tags_idx)`<br>`33.65..195.65`<br>**1.029 ms**<br>`local hit=2, read=2` | **4.2x speedup**.<br>The GIN index locates matching array values without scanning all 10,000 rows. |
 
 ### 7.3. Indexing Trade-Offs: Storage Footprint & Write Amplification
 
 Optimizing read performance incurs unavoidable storage and write costs:
 
 #### 1. Storage & Memory Overhead:
-Extracted directly via `pg_relation_size()`:
-* `loan` table base data: **11 MB** (Total disk size: **19 MB**).
-* Auxiliary indexes consume **8 MB**, representing **42% of total table disk footprint**.
-* The B-tree index `idx_loan_member_perf` alone consumes **1.35 MB** of RAM within the PostgreSQL buffer pool.
+The persistent benchmark dataset and indexes are not installed in the current live database, so the earlier storage measurements are not independently reverified here. The fresh temporary-table benchmark measured query execution and buffers but did not persist or measure the production indexes' disk footprint.
 
 #### 2. Write Amplification Penalty:
 Every `INSERT`, `UPDATE`, or `DELETE` on `loan` requires the engine to maintain:
@@ -452,7 +460,7 @@ In this capstone implementation, MongoDB is seeded in parallel. In a production 
 * **Solution:** Deploy a **Change Data Capture (CDC)** pipeline using **Debezium** and **Apache Kafka**. Debezium streams PostgreSQL Write-Ahead Logs (WAL) as change events into a Kafka topic. A consumer microservice updates MongoDB catalog documents asynchronously within milliseconds, delivering eventual consistency without impacting PostgreSQL commit latency.
 
 ### 8.2. Horizontal Distributed Sharding (Citus Extension Bonus Implementation)
-As historical borrowing archives scale to tens of millions of records, monolithic relational storage confronts physical memory and I/O ceilings. To demonstrate horizontal scaling, we implemented the **Optional Citus Distributed Cluster Bonus** using official `citusdata/citus:12.1` images under `docker compose --profile citus up -d`.
+As historical borrowing archives scale to tens of millions of records, monolithic relational storage confronts physical memory and I/O ceilings. The repository includes the **Optional Citus Distributed Cluster Bonus** using official `citusdata/citus:12.1` images under `docker compose --profile citus up -d`; the cluster is not running and the 500,000-row comparison has not been live-verified in this environment.
 
 #### 1. Cluster Architecture & Sharding Key Strategy:
 * **Cluster Topology:** 1 Coordinator node (`citus_coordinator`, port 5433:5432) connected to 2 Worker nodes (`citus_worker_1`, `citus_worker_2`, internal port 5432).
@@ -461,9 +469,9 @@ As historical borrowing archives scale to tens of millions of records, monolithi
   SELECT create_distributed_table('library.loan_distributed', 'member_id');
   ```
   * *Rationale:* `member_id` was selected as the distribution key to guarantee co-location. All borrowing transactions for a given patron reside on the same worker node shard. This enables distributed joins with `member` and localized patron queries without inter-worker network hops.
-* **Shard Partitioning:** Citus generated 32 distributed shards, balanced evenly across the two worker nodes.
+* **Shard Partitioning:** The script invokes `create_distributed_table` with the default Citus shard configuration; the live shard count and balance are not currently verified.
 
-#### 2. Empirical Benchmark: Single-Node vs. Citus Distributed (500,000 Rows):
+#### 2. Scripted Benchmark: Single-Node vs. Citus Distributed (500,000 Rows — Live Verification Pending):
 Analytical query:
 ```sql
 SELECT branch_id, COUNT(*) AS total_loans, ROUND(AVG(fine_amount), 2) AS avg_fine
@@ -474,10 +482,10 @@ ORDER BY total_loans DESC;
 
 | Execution Dimension | Single-Node PostgreSQL (`loan_single`) | Citus Distributed Cluster (`loan_distributed`) |
 | :--- | :--- | :--- |
-| **Execution Plan** | `Parallel Seq Scan` $\to$ `Partial HashAggregate` $\to$ `Gather Merge` | `Custom Scan (Citus Adaptive)` across 32 distributed worker tasks |
+| **Execution Plan** | `Parallel Seq Scan` $\to$ `Partial HashAggregate` $\to$ `Gather Merge` | `Custom Scan (Citus Adaptive)` (live plan pending) |
 | **Worker Parallelism** | 2 local threads on single node | 2 isolated worker containers executing local partial aggregates |
-| **Data Transfer** | Internal buffer memory bus | Pushed-down compute: workers transmit **only 3,066 bytes** of partial sums/counts over the network instead of 500k raw rows |
-| **Execution Time** | **149.41 ms** | **607.24 ms** |
+| **Data Transfer** | Internal buffer memory bus | Pushed-down compute is scripted; transferred bytes are not live-verified |
+| **Execution Time** | **Not live-verified** | **Not live-verified** |
 
 #### 3. Architectural Analysis:
 On our virtualized dual-core development host, single-node parallel memory scan is faster because the entire 500,000-row table fits comfortably into RAM (shared buffers), avoiding network latency. However, in enterprise production:
@@ -488,4 +496,4 @@ On our virtualized dual-core development host, single-node parallel memory scan 
 
 ## Conclusion
 
-This project validates the effectiveness of **Polyglot Persistence**. By delegating ACID guarantees, fine-grained concurrency locking, and Row-Level Security to PostgreSQL, while offloading high-throughput catalog browsing, multi-stage analytics, and full-text discovery to MongoDB, the architecture satisfies all technical and operational requirements of the UEF11 Capstone specification.
+This project validates the effectiveness of **Polyglot Persistence**. By delegating ACID guarantees, fine-grained concurrency locking, and Row-Level Security to PostgreSQL, while offloading high-throughput catalog browsing, multi-stage analytics, and full-text discovery to MongoDB, the architecture satisfies the core UEF11 Capstone requirements. The optional Citus benchmark remains a documented prerequisite for live bonus verification.

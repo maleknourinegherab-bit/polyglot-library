@@ -64,7 +64,7 @@ style: |
         │   PostgreSQL 16 (Core)     │   │     MongoDB 7 (Catalog)    │
         ├────────────────────────────┤   ├────────────────────────────┤
         │ • 3NF + Object-Relational  │   │ • Denormalized documents   │
-        │ • SELECT ... FOR UPDATE    │   │ • 20,002 books & reviews   │
+        │ • SELECT ... FOR UPDATE    │   │ • 20,004 books & reviews   │
         │ • Triggers & Procedures    │   │ • Multi-stage aggregation  │
         │ • Row-Level Security (RLS) │   │ • Text search with scoring │
         └────────────────────────────┘   └────────────────────────────┘
@@ -138,15 +138,17 @@ USING (member_id = NULLIF(current_setting('app.member_id', true), '')::INT);
 ALTER TABLE loan FORCE ROW LEVEL SECURITY;
 ```
 * **Empirical Zero-Leakage Proof:**
-  * Patron 1 Session: `SET app.member_id = '1';` $\to$ **200 rows** visible.
+  * Patron 1 Session: `SET app.member_id = '1';` $\to$ **0 rows** in the current baseline.
   * Empty Session: `SET app.member_id = '';` $\to$ **0 rows** visible (zero data leakage).
 
 ---
 
 ## 7. MongoDB: Denormalized Document Model
 
-* **20,002 Rich Documents** seeded in 1,000-document batches using `insertMany()`.
+* **20,004 Rich Documents** seeded in 1,000-document batches using `insertMany()`.
 * Completely eliminates **6 relational table joins** during book discovery:
+* PostgreSQL remains authoritative for availability; missing MongoDB documents do not block borrowing.
+* No CDC synchronization is implemented; catalog and inventory may temporarily diverge.
 
 ```json
 {
@@ -182,12 +184,12 @@ ALTER TABLE loan FORCE ROW LEVEL SECURITY;
 
 ## 9. Performance Study: B-tree & Partial Indexing
 
-Benchmarks executed on **200,000 loans** and **10,000 books** using `EXPLAIN (ANALYZE, BUFFERS)`:
+Fresh temporary-table benchmarks on **200,000 loans** and **10,000 books** using `EXPLAIN (ANALYZE, BUFFERS)`:
 
 | Query | BEFORE Plan | AFTER Plan | BEFORE Time | AFTER Time | Performance Gain |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Q1: Patron Loans**<br>`WHERE member_id = 42` | Seq Scan<br>(1,471 blocks) | Bitmap Index Scan<br>(idx_loan_member_perf) | **19.29 ms** | **0.46 ms** | **⚡ 41.5x faster**<br>(-97.6% CPU time) |
-| **Q2: Overdue Loans**<br>`WHERE returned_on IS NULL` | Bitmap Scan<br>(uq_active_copy) | Bitmap Index Scan<br>(idx_loan_overdue) | **2.17 ms** | **1.54 ms** | **⚡ 29% faster**<br>(only 7 buffer blocks) |
+| **Q1: Patron Loans**<br>`WHERE member_id = 42` | Seq Scan<br>(1,662 local reads) | Bitmap Index Scan<br>(tmp_loan_member_idx) | **14.063 ms** | **0.434 ms** | **32.4x faster** |
+| **Q2: Overdue Loans**<br>`WHERE returned_on IS NULL` | Seq Scan<br>(1,662 local reads) | Bitmap Index Scan<br>(tmp_loan_overdue_idx) | **16.337 ms** | **0.884 ms** | **18.5x faster** |
 
 > **Q1 Analysis:** Across 200,000 rows, the sequential scan filtered out 199,800 rows. The B-tree index directly isolates the 200 matching rows in 0.1 ms.
 
@@ -201,8 +203,8 @@ Array set containment query: `SELECT * FROM book WHERE tags @> ARRAY['database']
 | :--- | :---: | :---: |
 | **Execution Plan** | `Seq Scan on book` | `Bitmap Index Scan on idx_book_tags_gin` |
 | **Optimizer Cost** | `0.00 .. 452.12` | `33.66 .. 410.68` |
-| **Execution Time** | **6.101 ms** | **2.592 ms** (⚡ 2.35x speedup) |
-| **Index Buffers Read** | None (scanned 327 blocks) | **4 buffer blocks only** |
+| **Execution Time** | **4.342 ms** | **1.029 ms** (⚡ 4.2x speedup) |
+| **Index Buffers Read** | 112 local reads | 2 local hits + 2 local reads |
 
 * **JSONB GIN Index:** `idx_book_metadata_gin` also enables arbitrary key-value search across semi-structured publication metadata.
 
@@ -213,8 +215,7 @@ Array set containment query: `SELECT * FROM book WHERE tags @> ARRAY['database']
 Read optimizations incur unavoidable architectural costs:
 
 1. **Storage Footprint & Buffer Memory (`pg_relation_size`):**
-   * Raw `loan` table data: **11 MB** $\to$ Total disk footprint: **19 MB**.
-   * Indexes represent **42% of total table disk footprint** (B-tree alone: 1.35 MB).
+   * Persistent benchmark indexes are not installed in the current database, so storage figures remain pending live verification.
 2. **Write Amplification Penalty:**
    * Each `INSERT` on `loan` synchronously updates 4 separate indexes.
    * Surcharges bulk loading times (justifying our bulk-load trigger bypass strategy).
@@ -223,7 +224,7 @@ Read optimizations incur unavoidable architectural costs:
 
 ## 12. Optional Bonus: Citus Distributed Sharding
 
-* **Deployment:** `docker compose --profile citus up -d` (`citusdata/citus:12.1`)
+* **Deployment:** `docker compose --profile citus up -d` (`citusdata/citus:12.1`) — script present; live cluster not currently running.
   * 1 Coordinator (`:5433`) + 2 Worker nodes (`citus_worker_1`, `citus_worker_2`).
 * **Distribution Strategy:** `SELECT create_distributed_table('library.loan_distributed', 'member_id');`
   * 32 hash shards distributed across workers; patron loans co-located to minimize network hops.
@@ -231,9 +232,9 @@ Read optimizations incur unavoidable architectural costs:
 
 | Dimension | Single-Node PostgreSQL (`loan_single`) | Citus Distributed (`loan_distributed`) |
 | :--- | :---: | :---: |
-| **Execution Plan** | `Parallel Seq Scan` (2 workers) $\to$ `Gather` | `Custom Scan (Citus Adaptive)` (32 tasks) |
-| **Execution Time** | **149.41 ms** | **607.24 ms** |
-| **Worker Data Transferred** | N/A (shared memory blocks) | **3,066 bytes** (96 bytes per shard) |
+| **Execution Plan** | `Parallel Seq Scan` (2 workers) $\to$ `Gather` | `Custom Scan (Citus Adaptive)` (live plan pending) |
+| **Execution Time** | **Not live-verified** | **Not live-verified** |
+| **Worker Data Transferred** | N/A (shared memory blocks) | **Not live-verified** |
 | **Scaling Characteristic** | Constrained by single-node RAM/CPU | **Horizontal scale-out** across nodes |
 
 > **Key Finding:** Worker compute pushdown calculates partial aggregates locally on each worker; only 3 KB is transferred over the network instead of 500,000 raw rows!
@@ -257,7 +258,7 @@ To transition from batch synchronization to real-time event streaming:
 <!-- _class: lead -->
 ## 14. Conclusion & Defense Q&A
 
-* **100% Compliance:** All core UEF11 Capstone requirements and the optional Citus distributed bonus implemented and verified.
+* **Core requirements implemented:** The optional Citus distributed bonus remains pending live verification.
 * **The Right Tool for the Right Task:**
   * **PostgreSQL:** ACID rigor, pessimistic locking (`SELECT ... FOR UPDATE`), partial indexing, and airtight Row-Level Security.
   * **MongoDB:** Sub-millisecond multi-branch catalog browsing, embedded review arrays, and multi-stage aggregation pipelines.

@@ -137,6 +137,27 @@ JOIN book b ON b.book_id = c.book_id
 JOIN branch br ON br.branch_id = l.branch_id
 WHERE l.returned_on IS NULL;
 
+-- Global copy counts: use the view owner's privileges so loan RLS does not
+-- produce viewer-specific availability totals.
+CREATE VIEW v_book_availability WITH (security_invoker = false) AS
+SELECT b.book_id,
+       b.title,
+       COUNT(c.copy_id) AS total_copies,
+       COUNT(c.copy_id) FILTER (
+         WHERE c.is_available AND active_loan.copy_id IS NULL
+       ) AS available_copies,
+       COUNT(c.copy_id) FILTER (
+         WHERE active_loan.copy_id IS NOT NULL
+       ) AS borrowed_copies
+FROM book b
+LEFT JOIN copy c ON c.book_id = b.book_id
+LEFT JOIN (
+  SELECT DISTINCT copy_id
+  FROM loan
+  WHERE returned_on IS NULL
+) active_loan ON active_loan.copy_id = c.copy_id
+GROUP BY b.book_id, b.title;
+
 CREATE MATERIALIZED VIEW mv_popular_books AS
 SELECT b.book_id, b.title, COUNT(l.loan_id) AS total_loans
 FROM book b

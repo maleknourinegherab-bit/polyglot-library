@@ -18,7 +18,7 @@ polyglot-library/
 │   ├── 05_performance.sql   # 200,000 loans, 1,000 members, 10,000 books & index benchmarks
 │   └── 06_citus_bonus.sql   # Optional Bonus: Citus distributed sharding benchmark (500k rows)
 ├── mongo/
-│   ├── seed.js              # 20,002 rich catalog documents (batched insertMany)
+│   ├── seed.js              # 20,004 rich catalog documents (batched insertMany)
 │   └── queries.js           # 5 queries ($unwind, $group aggregation, $elemMatch, text search)
 ├── docs/
 │   ├── rapport.md           # Comprehensive 7-chapter academic technical report
@@ -57,12 +57,19 @@ docker exec -it polyglot_postgres psql -U postgres -d library_db -c "\i /tmp/05_
 docker cp mongo/seed.js polyglot_mongo:/tmp/seed.js
 docker cp mongo/queries.js polyglot_mongo:/tmp/queries.js
 
-# 2. Seed MongoDB collection (20,002 documents in 1,000-document batches)
+# 2. Seed MongoDB collection (20,004 documents in 1,000-document batches)
 docker exec -it polyglot_mongo mongosh --file /tmp/seed.js
 
 # 3. Execute the 5 analytical, embedded, and full-text queries
 docker exec -it polyglot_mongo mongosh --file /tmp/queries.js
 ```
+
+### Polyglot Consistency & Error Handling
+- PostgreSQL is authoritative for member identity, physical copies, availability, loans, due dates, and fines.
+- MongoDB is a catalog enrichment layer keyed by ISBN. Missing MongoDB documents do not prevent PostgreSQL catalog browsing or borrowing.
+- MongoDB embedded availability is descriptive only; it must never override PostgreSQL copy status.
+- The current repository has no automatic PostgreSQL-to-MongoDB synchronization or CDC pipeline. Catalog changes are seeded or synchronized manually, so temporary inconsistency is possible.
+- Database outages are surfaced as connection errors. Missing loan IDs and invalid procedure inputs are rejected by the existing routines where implemented; `return_book` currently silently updates zero rows when the loan ID does not exist.
 
 ### Optional Citus Distributed Cluster (Bonus Profile)
 ```bash
@@ -106,7 +113,7 @@ SET ROLE app_read;
 -- 1. Patron isolation: Patron 1 only sees their own historical loans
 SET app.member_id = '1';
 SELECT count(*) FROM library.loan;
--- Result: 200 rows (exact partition for member 1 out of 200,000)
+-- Current baseline result: 0 rows (no loans currently belong to member 1)
 
 -- 2. Strict isolation test: Unset / empty session parameter leaks zero rows
 SET app.member_id = '';
@@ -120,32 +127,35 @@ RESET ROLE;
 ## ⚡ Performance: Real Benchmarks (Before vs. After Indexing)
 
 * **Dataset Scale:** 200,000 loans, 10,010 books, 1,000 patrons
-* **Measured with `EXPLAIN (ANALYZE, BUFFERS)` in PostgreSQL 16:**
+* **Fresh non-persistent verification with `EXPLAIN (ANALYZE, BUFFERS)` in PostgreSQL 16**
+  on temporary 200,000-loan / 10,000-book tables:
 
 | Query | BEFORE Index Plan | AFTER Index Plan | BEFORE Time | AFTER Time | Performance Gain |
 | :--- | :--- | :--- | :---: | :---: | :---: |
-| **Q1: Patron Loans** (`member_id = 42`) | `Seq Scan` (1,471 blocks) | `Bitmap Index Scan` (`idx_loan_member_perf`) | **19.29 ms** | **0.46 ms** | **⚡ 41.5x faster** (-97.6% CPU time) |
-| **Q2: Overdue Loans** (`due_on < CURRENT_DATE`) | `Bitmap Scan` (`uq_active_copy`) | `Bitmap Index Scan` (`idx_loan_overdue`) | **2.17 ms** | **1.54 ms** | **⚡ 29% faster** (only 7 blocks read) |
-| **Q3: Tag Search** (`tags @> '{database}'`) | `Seq Scan on book` (327 blocks) | `Bitmap Index Scan` (`idx_book_tags_gin`) | **6.10 ms** | **2.59 ms** | **⚡ 2.35x faster** (only 4 index blocks) |
+| **Q1: Patron Loans** (`member_id = 42`) | `Seq Scan` (1,662 local reads) | `Bitmap Index Scan` (`tmp_loan_member_idx`) | **14.063 ms** | **0.434 ms** | **32.4x faster** |
+| **Q2: Overdue Loans** (`due_on < CURRENT_DATE`) | `Seq Scan` (1,662 local reads) | `Bitmap Index Scan` (`tmp_loan_overdue_idx`) | **16.337 ms** | **0.884 ms** | **18.5x faster** |
+| **Q3: Tag Search** (`tags @> '{database}'`) | `Seq Scan on book` (112 local reads) | `Bitmap Index Scan` (`tmp_book_tags_idx`) | **4.342 ms** | **1.029 ms** | **4.2x faster** |
+
+> The persistent `05_performance.sql` benchmark dataset and its four indexes are not installed in the current live database. This table is a fresh temporary-table verification; run `05_performance.sql` when persistent benchmark evidence is required.
 
 ## 🌟 Optional Bonus: Citus Distributed Table Sharding
 
-To address horizontal scaling for massive historical datasets, we implemented a **Citus Distributed Cluster** (1 Coordinator + 2 Workers via `citusdata/citus:12.1`) under `docker compose --profile citus up -d`.
+The repository includes a **Citus Distributed Cluster** script and Compose profile (1 Coordinator + 2 Workers via `citusdata/citus:12.1`). The optional cluster is not currently running, and its 500,000-row benchmark has not been live-verified in this environment.
 
 ### Architectural Design:
 * **Sharding Key:** `member_id` via `SELECT create_distributed_table('library.loan_distributed', 'member_id');`
   * *Reasoning:* Aligns with patron access patterns; co-locates all loans for any given patron within a single worker shard, enabling distributed joins and partition-routed queries without cross-worker network hops.
-* **Shard Topology:** 32 distributed shards partitioned and balanced across `citus_worker_1` and `citus_worker_2`.
+* **Shard Topology:** The Citus script requests a distributed table; the live shard count and balance are not currently verified.
 
-### Empirical Benchmark (500,000 Rows Analytics):
+### Scripted Benchmark (500,000 Rows Analytics — Live Verification Pending):
 Query: `SELECT branch_id, COUNT(*) AS total_loans, ROUND(AVG(fine_amount), 2) AS avg_fine FROM ... GROUP BY branch_id ORDER BY total_loans DESC;`
 
 | Dimension | Single-Node PostgreSQL (`loan_single`) | Citus Distributed Cluster (`loan_distributed`) |
 | :--- | :--- | :--- |
-| **Execution Plan** | `Parallel Seq Scan` (2 workers) $\to$ `Partial HashAggregate` $\to$ `Gather Merge` | `Custom Scan (Citus Adaptive)` across 32 distributed tasks |
-| **Execution Mechanics** | Local multi-core shared buffer scan | Pushed-down aggregation: each worker computes local sums/counts on its shard, transmitting **only 3,066 bytes** over the network instead of 500k raw rows |
+| **Execution Plan** | `Parallel Seq Scan` (2 workers) $\to$ `Partial HashAggregate` $\to$ `Gather Merge` | `Custom Scan (Citus Adaptive)` (live plan pending) |
+| **Execution Mechanics** | Local multi-core shared buffer scan | Pushed-down aggregation is scripted; worker transfer volume is not live-verified |
 | **Cluster Topology** | 1 monolithic container (port 5432) | 1 Coordinator (port 5433) + 2 Worker nodes (internal 5432) |
-| **Measured Time** | **149.41 ms** | **607.24 ms** *(dominated by local Docker bridge latency across 32 shard tasks on a 2-core test host)* |
+| **Measured Time** | **Not live-verified** | **Not live-verified** |
 
 ## 📄 Project Deliverables & How to Run / View Them
 

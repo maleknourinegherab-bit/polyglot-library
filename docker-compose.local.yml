@@ -1,0 +1,7 @@
+services:
+  postgres:
+    ports: !override
+      - "5433:5432"
+  mongo:
+    ports: !override
+      - "27018:27017"
